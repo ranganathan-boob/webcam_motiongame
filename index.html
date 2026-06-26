@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🦖 정글 공룡 모션 게임</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#0a1208; color:#eaffea; font-family:"Trebuchet MS","Segoe UI",sans-serif; overflow:hidden; }
+  #wrap { position:relative; width:100vw; height:100vh; }
+  #game { display:block; width:100%; height:100%; }
+
+  /* 웹캠 미리보기 + 스켈레톤 */
+  #camBox {
+    position:absolute; right:14px; top:14px; width:240px; height:180px;
+    border:3px solid #6fd66f; border-radius:12px; overflow:hidden;
+    box-shadow:0 6px 24px rgba(0,0,0,.6); background:#000; z-index:20;
+  }
+  #camBox video { display:none; }
+  #camCanvas { position:absolute; inset:0; width:100%; height:100%; }
+  #camLabel { position:absolute; left:6px; bottom:4px; font-size:11px; color:#bff5bf;
+    text-shadow:0 1px 2px #000; z-index:21; }
+
+  /* 모션 게이지 */
+  #meters { position:absolute; right:14px; top:202px; width:240px; z-index:20;
+    font-size:12px; }
+  .meter { margin-bottom:6px; }
+  .meter .lbl { display:flex; justify-content:space-between; margin-bottom:2px; text-shadow:0 1px 2px #000;}
+  .bar { height:9px; background:rgba(0,0,0,.45); border:1px solid #3a6b3a; border-radius:6px; overflow:hidden; }
+  .bar > span { display:block; height:100%; width:0%; transition:width .06s linear; }
+  .bar.kick  > span { background:linear-gradient(90deg,#ffd24d,#ff5e3a); }
+  .bar.eat   > span { background:linear-gradient(90deg,#7be0ff,#3a8cff); }
+  .bar.mate  > span { background:linear-gradient(90deg,#ff9ad6,#ff4da6); }
+  .bar.turn  > span { background:linear-gradient(90deg,#b8ff8a,#36c93c); }
+  .fired { box-shadow:0 0 10px 2px #fff; }
+
+  /* 오버레이 메시지 */
+  #overlay { position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; z-index:30;
+    background:radial-gradient(circle at center, rgba(8,20,8,.55), rgba(4,10,4,.92));
+    padding:24px; }
+  #overlay h1 { font-size:42px; color:#ffe27a; text-shadow:0 3px 10px #000; margin-bottom:10px; letter-spacing:1px;}
+  #overlay p  { font-size:17px; max-width:640px; line-height:1.6; color:#dffadf; margin-bottom:8px; text-shadow:0 2px 4px #000;}
+  #overlay .keys { font-size:14px; color:#a7e6a7; margin-top:10px; }
+  #startBtn { margin-top:22px; padding:14px 34px; font-size:20px; font-weight:bold;
+    background:linear-gradient(180deg,#7be07b,#2f9b2f); color:#06250a; border:none;
+    border-radius:30px; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.5);}
+  #startBtn:hover { filter:brightness(1.1); transform:translateY(-1px); }
+  .hidden { display:none !important; }
+  #status { position:absolute; left:14px; top:14px; z-index:20; font-size:13px;
+    color:#bff5bf; text-shadow:0 1px 2px #000; background:rgba(0,0,0,.35);
+    padding:6px 10px; border-radius:8px; }
+  #tip { position:absolute; left:50%; bottom:18px; transform:translateX(-50%);
+    z-index:20; font-size:18px; color:#fff; text-shadow:0 2px 6px #000;
+    background:rgba(0,0,0,.4); padding:8px 18px; border-radius:20px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+
+  <div id="status">카메라 준비 중…</div>
+
+  <div id="camBox">
+    <video id="video" playsinline></video>
+    <canvas id="camCanvas"></canvas>
+  </div>
+  <div id="camLabel">🎥 내 모션</div>
+
+  <div id="meters">
+    <div class="meter"><div class="lbl"><span>🦵 발차기(공격)</span><span id="kickPct">0%</span></div>
+      <div class="bar kick" id="kickBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🙆 양팔벌리기(먹기)</span><span id="eatPct">0%</span></div>
+      <div class="bar eat" id="eatBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🙌 만세(번식)</span><span id="matePct">0%</span></div>
+      <div class="bar mate" id="mateBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🔄 몸회전(회피)</span><span id="turnPct">0%</span></div>
+      <div class="bar turn" id="turnBar"><span></span></div></div>
+  </div>
+
+  <div id="tip"></div>
+
+  <div id="overlay">
+    <h1>🦖 정글의 육식공룡</h1>
+    <p>웹캠 앞에서 <b>온몸</b>으로 공룡을 조종하세요. 전신이 화면에 보이도록 한두 걸음 물러서면 인식이 잘 됩니다.</p>
+    <p style="text-align:left">
+      🥚 <b>알 깨기</b> : 몸을 움직여 알을 깨고 태어납니다<br>
+      ⬅️➡️ <b>이동</b> : 몸을 좌/우로 기울이면 공룡이 걸어갑니다<br>
+      🦵 <b>공격</b> : 발차기 모션 → 가까운 약한 동물을 잡습니다<br>
+      🙆 <b>먹기</b> : 양팔을 수평으로 벌렸다 모으기 → 사냥감을 먹어 성장(8마리)<br>
+      🔄 <b>회피</b> : 몸을 옆으로 회전 → 강한 공룡의 반대편으로 돌아섭니다<br>
+      🙌 <b>번식</b> : 다 자란 뒤 배우자 앞에서 만세 올렸다 내리기 반복 → 꼬리를 부딪혀 아기 공룡 탄생!
+    </p>
+    <button id="startBtn">▶ 카메라 켜고 시작</button>
+    <div class="keys">키보드: [D] 디버그 스켈레톤 · [R] 다시 시작 · [←/→] 키보드 이동(보조)</div>
+  </div>
+</div>
+
+<!-- MediaPipe Pose -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+<script>
+/* =========================================================================
+   🦖 정글 공룡 모션 게임  (single-file)
+   전신 포즈: MediaPipe Pose 33 landmarks
+   ========================================================================= */
+
+// ---------- DOM ----------
+const game   = document.getElementById('game');
+const gctx   = game.getContext('2d');
+const video  = document.getElementById('video');
+const camCv  = document.getElementById('camCanvas');
+const cctx   = camCv.getContext('2d');
+const overlay= document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const statusEl = document.getElementById('status');
+const tipEl  = document.getElementById('tip');
+
+// ---------- canvas size ----------
+let W = 0, H = 0;
+function resize(){
+  W = game.width  = window.innerWidth;
+  H = game.height = window.innerHeight;
+}
+window.addEventListener('resize', resize); resize();
+camCv.width = 240; camCv.height = 180;
+
+// =========================================================================
+//  사운드 (WebAudio, 외부파일 없이 즉석 생성)
+// =========================================================================
+let actx = null;
+function beep(freq, dur=0.12, type='square', vol=0.2){
+  if(!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type=type; o.frequency.value=freq;
+  g.gain.setValueAtTime(vol, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime+dur);
+  o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime+dur);
+}
+const SFX = {
+  hatch: ()=>{ beep(330,.12,'sine'); setTimeout(()=>beep(523,.18,'sine'),120); },
+  kick:  ()=>{ beep(180,.10,'square',.25); },
+  hit:   ()=>{ beep(90,.18,'sawtooth',.3); },
+  eat:   ()=>{ beep(440,.07,'triangle'); setTimeout(()=>beep(660,.09,'triangle'),70); },
+  grow:  ()=>{ beep(523,.1,'sine'); setTimeout(()=>beep(784,.18,'sine'),100); },
+  hurt:  ()=>{ beep(140,.25,'sawtooth',.3); },
+  mate:  ()=>{ beep(660,.1,'sine'); setTimeout(()=>beep(880,.12,'sine'),90); setTimeout(()=>beep(1046,.2,'sine'),180); },
+  baby:  ()=>{ beep(880,.1,'sine'); setTimeout(()=>beep(1318,.25,'sine'),120); },
+};
+
+// =========================================================================
+//  포즈 인식
+// =========================================================================
+let landmarks = null;       // 현재 프레임 랜드마크 (raw, 미러X)
+let poseReady = false;
+let lastPoseTime = 0;
+let showSkeleton = true;
+
+const L = { // landmark index 단축
+  NOSE:0, LSH:11, RSH:12, LEL:13, REL:14, LWR:15, RWR:16,
+  LHIP:23, RHIP:24, LKNE:25, RKNE:26, LANK:27, RANK:28
+};
+
+function vis(i){ return landmarks && landmarks[i] && (landmarks[i].visibility===undefined || landmarks[i].visibility>0.3); }
+function lm(i){ return landmarks[i]; }
+
+// MediaPipe 초기화
+const pose = new Pose({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`});
+pose.setOptions({ modelComplexity:1, smoothLandmarks:true, enableSegmentation:false,
+  minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+pose.onResults(onResults);
+
+function onResults(res){
+  landmarks = res.poseLandmarks || null;
+  lastPoseTime = performance.now();
+  poseReady = !!landmarks;
+  drawCam(res);
+  if(landmarks) updateMotions();
+}
+
+// 카메라 미리보기 (미러링) + 스켈레톤
+function drawCam(res){
+  cctx.save();
+  cctx.clearRect(0,0,camCv.width,camCv.height);
+  // 미러
+  cctx.translate(camCv.width,0); cctx.scale(-1,1);
+  if(res.image) cctx.drawImage(res.image,0,0,camCv.width,camCv.height);
+  if(res.poseLandmarks && showSkeleton && window.drawConnectors){
+    drawConnectors(cctx, res.poseLandmarks, POSE_CONNECTIONS, {color:'#7CFF7C',lineWidth:2});
+    drawLandmarks(cctx, res.poseLandmarks, {color:'#FFE27A',lineWidth:1,radius:2});
+  }
+  cctx.restore();
+}
+
+// =========================================================================
+//  모션 감지 (상태머신 + 게이지)
+// =========================================================================
+const MX = {
+  // 게이지 0..1 (UI)
+  kick:0, eat:0, mate:0, turn:0,
+  // 내부 상태
+  eatOpen:false, mateUp:false, kickCool:0, turnState:false,
+  // 이벤트 플래그(게임루프가 소비)
+  evKick:false, evEat:false, evMate:false, evTurn:false,
+  // 이동용
+  leanX:0.5, // 0(왼)~1(오), 미러 적용
+  motionEnergy:0,
+  prev:null,
+};
+
+// 미러 x
+function mx(i){ return 1 - lm(i).x; }
+function ly(i){ return lm(i).y; }
+
+function updateMotions(){
+  const now = performance.now();
+
+  // ---- 전신 움직임 에너지 (알 깨기용) ----
+  if(MX.prev){
+    let e=0, c=0;
+    [L.NOSE,L.LWR,L.RWR,L.LANK,L.RANK,L.LSH,L.RSH].forEach(i=>{
+      if(landmarks[i]&&MX.prev[i]){
+        e += Math.hypot(landmarks[i].x-MX.prev[i].x, landmarks[i].y-MX.prev[i].y); c++;
+      }
+    });
+    if(c) MX.motionEnergy = e/c;
+  }
+  MX.prev = landmarks.map(p=>({x:p.x,y:p.y}));
+
+  // ---- 이동 (어깨 중심 x, 미러) ----
+  if(vis(L.LSH)&&vis(L.RSH)){
+    const cx = (mx(L.LSH)+mx(L.RSH))/2;
+    MX.leanX = MX.leanX*0.7 + cx*0.3;
+  }
+
+  // ---- 🦵 발차기 : 발목이 무릎 높이 근처까지 올라옴 ----
+  let kickVal = 0;
+  if(vis(L.LHIP)&&vis(L.RHIP)){
+    const hipY = (ly(L.LHIP)+ly(L.RHIP))/2;
+    const legraise = (leg)=>{
+      const ank = leg==='L'?L.LANK:L.RANK, kne = leg==='L'?L.LKNE:L.RKNE;
+      if(!vis(ank)||!vis(kne)) return 0;
+      // 발목이 hip 쪽으로 올라온 정도. 서있을때 ank.y >> hip.y
+      const range = ly(ank) - hipY;             // 보통 +0.35 정도
+      const lifted = 1 - clamp(range/0.38, 0, 1); // 0(내려감)~1(hip까지 올림)
+      return lifted;
+    };
+    kickVal = Math.max(legraise('L'), legraise('R'));
+  }
+  MX.kick = kickVal;
+  if(MX.kickCool>0) MX.kickCool -= 16;
+  if(kickVal>0.55 && MX.kickCool<=0){
+    MX.evKick = true; MX.kickCool = 600;
+    flash('kickBar');
+  }
+
+  // ---- 🙆 먹기 : 양팔 수평으로 넓게 벌렸다 모으기 ----
+  let spread = 0, horiz = false;
+  if(vis(L.LWR)&&vis(L.RWR)&&vis(L.LSH)&&vis(L.RSH)){
+    const shW = Math.abs(lm(L.LSH).x - lm(L.RSH).x) || 0.15;
+    spread = Math.abs(lm(L.LWR).x - lm(L.RWR).x) / (shW*3.2); // 어깨폭 대비 정규화
+    spread = clamp(spread,0,1);
+    const shY = (ly(L.LSH)+ly(L.RSH))/2;
+    // 손목이 대략 어깨 높이 (수평으로 벌림)
+    horiz = Math.abs(ly(L.LWR)-shY)<0.18 && Math.abs(ly(L.RWR)-shY)<0.18;
+  }
+  MX.eat = spread;
+  if(spread>0.75 && horiz) MX.eatOpen = true;
+  if(MX.eatOpen && spread<0.35){           // 벌렸다 → 모음 = 한 번 베어물기
+    MX.eatOpen = false; MX.evEat = true; flash('eatBar');
+  }
+
+  // ---- 🙌 번식 : 만세(손목이 코 위) 올렸다 내리기 ----
+  let upVal = 0;
+  if(vis(L.LWR)&&vis(L.RWR)&&vis(L.NOSE)&&vis(L.LSH)){
+    const noseY = ly(L.NOSE), shY=(ly(L.LSH)+ly(L.RSH))/2;
+    const wrY = (ly(L.LWR)+ly(L.RWR))/2;
+    // shoulder(0) ~ above nose(1)
+    upVal = clamp((shY - wrY) / (shY - (noseY-0.15)), 0, 1);
+  }
+  MX.mate = upVal;
+  if(upVal>0.8) MX.mateUp = true;
+  if(MX.mateUp && upVal<0.25){             // 올림 → 내림 = 한 번
+    MX.mateUp = false; MX.evMate = true; flash('mateBar');
+  }
+
+  // ---- 🔄 회피 : 몸을 옆으로 회전(어깨폭이 좁아짐) ----
+  let turnVal = 0;
+  if(vis(L.LSH)&&vis(L.RSH)){
+    const shW = Math.abs(lm(L.LSH).x - lm(L.RSH).x);
+    // 정면 ~0.28+, 옆모습 ~0.06. 좁을수록 turn 큼
+    turnVal = clamp((0.26 - shW)/0.18, 0, 1);
+  }
+  MX.turn = turnVal;
+  if(turnVal>0.7 && !MX.turnState){ MX.turnState=true; MX.evTurn=true; flash('turnBar'); }
+  if(turnVal<0.4) MX.turnState=false;
+
+  updateMeterUI();
+}
+
+function flash(id){ const el=document.getElementById(id); el.classList.add('fired'); setTimeout(()=>el.classList.remove('fired'),180); }
+function setBar(id,pctId,v){ document.querySelector('#'+id+' > span').style.width=(v*100).toFixed(0)+'%';
+  document.getElementById(pctId).textContent=(v*100).toFixed(0)+'%'; }
+function updateMeterUI(){
+  setBar('kickBar','kickPct',MX.kick);
+  setBar('eatBar','eatPct',MX.eat);
+  setBar('mateBar','matePct',MX.mate);
+  setBar('turnBar','turnPct',MX.turn);
+}
+
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function rand(a,b){ return a+Math.random()*(b-a); }
+
+// =========================================================================
+//  게임 상태
+// =========================================================================
+const STATE = { TITLE:'title', EGG:'egg', HUNT:'hunt', GROWN:'grown', MATE:'mate', WIN:'win' };
+let state = STATE.TITLE;
+
+const GROW_TARGET = 8;
+let player, animals, floaters, crackLevel, grownTimer, mate, baby, hatchProgress;
+let groundY;
+
+function initGame(){
+  groundY = ()=> H*0.82;
+  player = {
+    x: W*0.5, y:0, vx:0, dir:1, size:48, baseSize:48,
+    grown:0, hurtFlash:0, avoidFlash:0, eatFlash:0, walkPhase:0, born:false
+  };
+  animals = [];
+  floaters = [];
+  crackLevel = 0;
+  hatchProgress = 0;
+  grownTimer = 0;
+  mate = null; baby = null;
+  spawnTimer = 0;
+}
+let spawnTimer = 0;
+
+// 동물 종류
+function spawnAnimal(){
+  const strong = Math.random() < (player.grown>=4?0.42:0.3);
+  const fromLeft = Math.random()<0.5;
+  const kinds = strong ? ['rex','raptor'] : ['lizard','frog','dodo','turtle'];
+  const kind = kinds[(Math.random()*kinds.length)|0];
+  animals.push({
+    strong, kind,
+    x: fromLeft? -60 : W+60,
+    y: 0,
+    vx: (fromLeft?1:-1)*rand(0.5,1.4)*(strong?0.7:1),
+    size: strong? rand(60,80) : rand(26,40),
+    dead:false, eaten:false, wobble:rand(0,6.28), hp:strong?999:1,
+    color: pick(strong?['#7a3b2e','#5b2f6e']:['#8fbf5a','#d8a44a','#6fb0d8','#caa86b'])
+  });
+}
+function pick(a){ return a[(Math.random()*a.length)|0]; }
+
+// =========================================================================
+//  배경: 정글 (패럴랙스 + 시조새 + 카멜레온)
+// =========================================================================
+let bgT = 0;
+const archs = [];   // 시조새
+function initBg(){
+  archs.length=0;
+  for(let i=0;i<3;i++) archs.push({x:rand(0,1),y:rand(0.1,0.4),s:rand(0.7,1.3),v:rand(0.0006,0.0014),flap:rand(0,6.28)});
+}
+function drawBackground(dt){
+  bgT += dt;
+  // 하늘 그라데이션
+  const sky = gctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#bfe9b0'); sky.addColorStop(0.35,'#7fc56b');
+  sky.addColorStop(0.6,'#3f8f3f'); sky.addColorStop(1,'#1d5a22');
+  gctx.fillStyle=sky; gctx.fillRect(0,0,W,H);
+
+  // 태양 광선
+  const sx=W*0.78, sy=H*0.16;
+  const sun = gctx.createRadialGradient(sx,sy,10,sx,sy,260);
+  sun.addColorStop(0,'rgba(255,250,200,.8)'); sun.addColorStop(1,'rgba(255,250,200,0)');
+  gctx.fillStyle=sun; gctx.fillRect(0,0,W,H);
+
+  // 먼 산/나무 실루엣 (패럴랙스)
+  layerHills(H*0.55, '#2f6b34', 0.5, 120);
+  layerHills(H*0.62, '#27592c', 1.0, 90);
+
+  // 시조새
+  archs.forEach(a=>{
+    a.x += a.v* (dt); a.flap += dt*0.012;
+    if(a.x>1.15) a.x=-0.15;
+    drawArchaeopteryx(a.x*W, a.y*H, a.s, a.flap);
+  });
+
+  // 카멜레온 (왼쪽 나뭇가지)
+  drawChameleon(W*0.08, H*0.5, bgT);
+
+  // 땅
+  const gy=groundY();
+  const gnd = gctx.createLinearGradient(0,gy,0,H);
+  gnd.addColorStop(0,'#5a8a3a'); gnd.addColorStop(1,'#34541f');
+  gctx.fillStyle=gnd; gctx.fillRect(0,gy,W,H-gy);
+  // 풀
+  gctx.strokeStyle='rgba(40,90,30,.6)'; gctx.lineWidth=2;
+  for(let x=0;x<W;x+=14){
+    const h=8+Math.sin(x*0.3+bgT*0.002)*3;
+    gctx.beginPath(); gctx.moveTo(x,gy); gctx.lineTo(x+3,gy-h); gctx.stroke();
+  }
+  // 앞쪽 잎사귀 프레임
+  drawFoliageFrame();
+}
+function layerHills(baseY,color,speed,amp){
+  gctx.fillStyle=color;
+  gctx.beginPath(); gctx.moveTo(0,H);
+  const off=(bgT*0.01*speed)% (Math.PI*2);
+  for(let x=0;x<=W;x+=20){
+    const y=baseY - Math.sin(x*0.008+off)*amp*0.3 - Math.sin(x*0.003-off)*amp*0.5;
+    gctx.lineTo(x,y);
+  }
+  gctx.lineTo(W,H); gctx.closePath(); gctx.fill();
+}
+function drawFoliageFrame(){
+  // 모서리 잎
+  gctx.save();
+  gctx.fillStyle='rgba(20,70,25,.85)';
+  function leaf(cx,cy,r,rot){
+    gctx.save(); gctx.translate(cx,cy); gctx.rotate(rot);
+    gctx.beginPath(); gctx.ellipse(0,0,r,r*0.45,0,0,6.28); gctx.fill(); gctx.restore();
+  }
+  for(let i=0;i<5;i++){ leaf(20+i*30, 10, 60, 0.8+i*0.2); leaf(W-20-i*30, 10, 60, 2.3-i*0.2); }
+  gctx.restore();
+}
+function drawArchaeopteryx(x,y,s,flap){
+  gctx.save(); gctx.translate(x,y); gctx.scale(s,s);
+  const wing=Math.sin(flap)*0.5;
+  gctx.fillStyle='#3a2a1a'; gctx.strokeStyle='#241a10'; gctx.lineWidth=1;
+  // 몸
+  gctx.beginPath(); gctx.ellipse(0,0,10,4,0,0,6.28); gctx.fill();
+  // 날개
+  gctx.beginPath(); gctx.moveTo(0,0);
+  gctx.quadraticCurveTo(-14,-10+wing*18,-26,-4+wing*10); gctx.quadraticCurveTo(-14,2,0,0); gctx.fill();
+  gctx.beginPath(); gctx.moveTo(0,0);
+  gctx.quadraticCurveTo(14,-10+wing*18,26,-4+wing*10); gctx.quadraticCurveTo(14,2,0,0); gctx.fill();
+  // 머리/꼬리
+  gctx.beginPath(); gctx.moveTo(10,-1); gctx.lineTo(16,-3); gctx.lineTo(11,2); gctx.fill();
+  gctx.beginPath(); gctx.moveTo(-10,0); gctx.lineTo(-20,1); gctx.lineTo(-10,3); gctx.fill();
+  gctx.restore();
+}
+function drawChameleon(x,y,t){
+  gctx.save(); gctx.translate(x,y);
+  // 가지
+  gctx.strokeStyle='#3b2a18'; gctx.lineWidth=8; gctx.beginPath();
+  gctx.moveTo(-40,40); gctx.lineTo(60,10); gctx.stroke();
+  // 색 변화
+  const hue=(Math.sin(t*0.0004)*0.5+0.5)*120+60;
+  gctx.fillStyle=`hsl(${hue},60%,45%)`;
+  gctx.beginPath(); gctx.ellipse(0,0,26,12,-0.2,0,6.28); gctx.fill();
+  // 말린 꼬리
+  gctx.strokeStyle=`hsl(${hue},60%,40%)`; gctx.lineWidth=5; gctx.beginPath();
+  gctx.arc(-24,2,8,0,4.5); gctx.stroke();
+  // 머리/눈
+  gctx.beginPath(); gctx.ellipse(22,-3,9,8,0,0,6.28); gctx.fill();
+  gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(24,-4,3.5,0,6.28); gctx.fill();
+  gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(24+Math.sin(t*0.002)*1.5,-4,1.6,0,6.28); gctx.fill();
+  // 다리
+  gctx.strokeStyle=`hsl(${hue},50%,35%)`; gctx.lineWidth=4;
+  gctx.beginPath(); gctx.moveTo(-6,10); gctx.lineTo(-10,24); gctx.moveTo(10,9); gctx.lineTo(14,24); gctx.stroke();
+  gctx.restore();
+}
+
+// =========================================================================
+//  공룡/동물 그리기
+// =========================================================================
+function drawPlayerDino(x,y,size,dir,phase,opts={}){
+  gctx.save(); gctx.translate(x,y); gctx.scale(dir,1);
+  const c = opts.color||'#e0683c';
+  const dark = opts.dark||'#a8431f';
+  if(opts.flash){ gctx.shadowColor=opts.flash; gctx.shadowBlur=25; }
+  const leg = Math.sin(phase)*size*0.18;
+  // 꼬리
+  gctx.fillStyle=dark;
+  gctx.beginPath(); gctx.moveTo(-size*0.4,-size*0.2);
+  gctx.quadraticCurveTo(-size*1.3,-size*0.1+Math.sin(phase*1.3)*6,-size*1.5,size*0.1);
+  gctx.quadraticCurveTo(-size*1.1,size*0.05,-size*0.4,size*0.15); gctx.fill();
+  // 뒷다리
+  gctx.fillStyle=dark; rrect(-size*0.25,size*0.1, size*0.22,size*0.5+leg, 6);
+  // 몸통
+  gctx.fillStyle=c;
+  gctx.beginPath(); gctx.ellipse(0,-size*0.05,size*0.7,size*0.55,0,0,6.28); gctx.fill();
+  // 앞다리
+  gctx.fillStyle=dark; rrect(size*0.25,size*0.0, size*0.15,size*0.4-leg, 5);
+  // 목 + 머리
+  gctx.fillStyle=c;
+  gctx.beginPath(); gctx.moveTo(size*0.3,-size*0.3);
+  gctx.quadraticCurveTo(size*0.9,-size*0.7,size*1.1,-size*0.55);
+  gctx.lineTo(size*1.15,-size*0.2);
+  gctx.quadraticCurveTo(size*0.8,-size*0.15,size*0.45,0.0); gctx.closePath(); gctx.fill();
+  // 입(육식 이빨)
+  gctx.fillStyle='#fff';
+  for(let i=0;i<4;i++){ gctx.beginPath(); gctx.moveTo(size*0.95+i*0.05*size,-size*0.28);
+    gctx.lineTo(size*0.98+i*0.05*size,-size*0.2); gctx.lineTo(size*1.02+i*0.05*size,-size*0.28); gctx.fill(); }
+  // 등 가시
+  gctx.fillStyle=dark;
+  for(let i=-2;i<=2;i++){ gctx.beginPath();
+    gctx.moveTo(i*size*0.18, -size*0.55); gctx.lineTo(i*size*0.18+6,-size*0.75); gctx.lineTo(i*size*0.18+12,-size*0.55); gctx.fill(); }
+  // 눈
+  gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(size*0.95,-size*0.45,size*0.09,0,6.28); gctx.fill();
+  gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(size*0.97,-size*0.45,size*0.045,0,6.28); gctx.fill();
+  gctx.restore();
+}
+
+function drawAnimal(a){
+  const y = groundY() - a.size*0.5;
+  gctx.save(); gctx.translate(a.x,y);
+  if(a.dead){ gctx.rotate(Math.PI*0.92); gctx.globalAlpha=0.85; }
+  const dir = a.vx>=0?1:-1; gctx.scale(dir,1);
+  const s=a.size;
+  if(a.strong){
+    // 강한 공룡 (큰 포식자)
+    gctx.fillStyle=a.color;
+    gctx.beginPath(); gctx.ellipse(0,-s*0.1,s*0.6,s*0.5,0,0,6.28); gctx.fill();
+    // 머리(큼)
+    gctx.beginPath(); gctx.moveTo(s*0.3,-s*0.4);
+    gctx.quadraticCurveTo(s*1.0,-s*0.7,s*1.25,-s*0.3); gctx.lineTo(s*1.2,0); gctx.quadraticCurveTo(s*0.7,-s*0.05,s*0.4,0); gctx.fill();
+    // 이빨
+    gctx.fillStyle='#fff';
+    for(let i=0;i<5;i++){gctx.beginPath();gctx.moveTo(s*0.85+i*0.07*s,-s*0.05);gctx.lineTo(s*0.88+i*0.07*s,s*0.08);gctx.lineTo(s*0.92+i*0.07*s,-s*0.05);gctx.fill();}
+    // 꼬리/다리
+    gctx.fillStyle=a.color;
+    gctx.beginPath(); gctx.moveTo(-s*0.4,-s*0.15); gctx.quadraticCurveTo(-s*1.3,-s*0.2,-s*1.4,s*0.1); gctx.quadraticCurveTo(-s*0.9,s*0.05,-s*0.4,s*0.2); gctx.fill();
+    rrect(-s*0.2,s*0.2,s*0.25,s*0.5,5); rrect(s*0.2,s*0.15,s*0.18,s*0.45,5);
+    // 눈(빨강)
+    gctx.fillStyle='#ff3b3b'; gctx.beginPath(); gctx.arc(s*0.95,-s*0.4,s*0.1,0,6.28); gctx.fill();
+    // 위험표시
+    if(!a.dead){ gctx.fillStyle='#ff0'; gctx.font='bold 22px sans-serif'; gctx.scale(dir,1);
+      gctx.fillText('⚠', dir>0? -s*0.1: -s*0.1, -s*0.9); }
+  } else {
+    // 약한 동물
+    gctx.fillStyle=a.color;
+    gctx.beginPath(); gctx.ellipse(0,0,s*0.5,s*0.35,0,0,6.28); gctx.fill();
+    gctx.beginPath(); gctx.ellipse(s*0.45,-s*0.1,s*0.22,s*0.2,0,0,6.28); gctx.fill(); //머리
+    // 다리
+    gctx.strokeStyle=a.color; gctx.lineWidth=Math.max(2,s*0.08);
+    const lp=Math.sin(a.wobble)*s*0.1;
+    gctx.beginPath(); gctx.moveTo(-s*0.2,s*0.3); gctx.lineTo(-s*0.2,s*0.5+lp);
+    gctx.moveTo(s*0.2,s*0.3); gctx.lineTo(s*0.2,s*0.5-lp); gctx.stroke();
+    // 눈
+    gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(s*0.5,-s*0.12,s*0.07,0,6.28); gctx.fill();
+    gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(s*0.52,-s*0.12,s*0.035,0,6.28); gctx.fill();
+    if(a.dead){ gctx.strokeStyle='#000'; gctx.lineWidth=2;
+      gctx.beginPath(); gctx.moveTo(s*0.46,-s*0.16); gctx.lineTo(s*0.54,-s*0.08);
+      gctx.moveTo(s*0.54,-s*0.16); gctx.lineTo(s*0.46,-s*0.08); gctx.stroke(); }
+  }
+  gctx.restore();
+}
+
+function rrect(x,y,w,h,r){ gctx.beginPath();
+  gctx.moveTo(x+r,y); gctx.arcTo(x+w,y,x+w,y+h,r); gctx.arcTo(x+w,y+h,x,y+h,r);
+  gctx.arcTo(x,y+h,x,y,r); gctx.arcTo(x,y,x+w,y,r); gctx.closePath(); gctx.fill(); }
+
+function drawEgg(x,y,crack){
+  gctx.save(); gctx.translate(x,y);
+  const wob=Math.sin(performance.now()*0.008)*crack*4;
+  gctx.rotate(wob*0.01);
+  gctx.fillStyle='#f3ead0';
+  gctx.beginPath(); gctx.ellipse(0,0,46,60,0,0,6.28); gctx.fill();
+  gctx.fillStyle='#d9c79a';
+  for(let i=0;i<8;i++){ gctx.beginPath(); gctx.arc(rand(-30,30),rand(-40,40),rand(3,7),0,6.28); }
+  // 점박이
+  gctx.fillStyle='rgba(150,120,70,.5)';
+  [[ -15,-20,6],[12,-5,8],[-8,25,5],[18,28,6],[0,-35,5]].forEach(p=>{gctx.beginPath();gctx.arc(p[0],p[1],p[2],0,6.28);gctx.fill();});
+  // 균열
+  if(crack>0){
+    gctx.strokeStyle='#5a4a2a'; gctx.lineWidth=2;
+    const n=Math.floor(crack*6);
+    gctx.beginPath();
+    let px=-40,py=-10;
+    gctx.moveTo(px,py);
+    for(let i=0;i<n;i++){ px+=12; py+= (i%2? -10:10)*crack; gctx.lineTo(px,py); }
+    gctx.stroke();
+  }
+  gctx.restore();
+}
+
+// =========================================================================
+//  게임 루프
+// =========================================================================
+let lastTime = performance.now();
+function loop(){
+  const now=performance.now();
+  const dt = Math.min(50, now-lastTime); lastTime=now;
+  gctx.clearRect(0,0,W,H);
+  drawBackground(dt);
+
+  if(state===STATE.TITLE){
+    // 타이틀 중엔 배경만
+  } else {
+    update(dt);
+    render(dt);
+  }
+  // 포즈 끊김 경고
+  if(running && now-lastPoseTime>1500){
+    statusEl.textContent='⚠ 전신이 화면에 보이도록 물러서 주세요';
+  }
+  requestAnimationFrame(loop);
+}
+
+let running=false;
+let keyLeft=false,keyRight=false;
+
+function update(dt){
+  // 이벤트 소비 플래그 스냅샷
+  const ev = { kick:MX.evKick, eat:MX.evEat, mate:MX.evMate, turn:MX.evTurn };
+  MX.evKick=MX.evEat=MX.evMate=MX.evTurn=false;
+
+  // -------- EGG --------
+  if(state===STATE.EGG){
+    hatchProgress += MX.motionEnergy*8 + (keyLeft||keyRight?0.004:0);
+    crackLevel = clamp(hatchProgress,0,1);
+    tip('🥚 몸을 움직여 알을 깨고 태어나세요!  ('+Math.floor(crackLevel*100)+'%)');
+    if(crackLevel>=1){
+      state=STATE.HUNT; player.born=true; SFX.hatch();
+      floaters.push({x:player.x,y:groundY()-80,txt:'태어났다! 🦖',t:0,col:'#ffe27a'});
+    }
+    return;
+  }
+
+  // 공통: 플레이어 이동 (몸 기울이기 → 목표 x)
+  const targetX = lerp(W*0.12, W*0.88, MX.leanX);
+  let mv = (targetX - player.x)*0.06;
+  if(keyLeft) mv -= 4; if(keyRight) mv += 4;
+  player.x += mv;
+  player.x = clamp(player.x, W*0.06, W*0.94);
+  if(Math.abs(mv)>0.4){ player.dir = mv>0?1:-1; player.walkPhase += Math.abs(mv)*0.05; }
+  player.y = groundY()-player.size*0.5;
+  player.size = player.baseSize + player.grown*4; // 성장하면 커짐
+
+  if(player.hurtFlash>0) player.hurtFlash-=dt;
+  if(player.avoidFlash>0) player.avoidFlash-=dt;
+  if(player.eatFlash>0) player.eatFlash-=dt;
+
+  // -------- HUNT --------
+  if(state===STATE.HUNT){
+    spawnTimer-=dt;
+    const maxAnimals = 5;
+    if(spawnTimer<=0 && animals.length<maxAnimals){ spawnAnimal(); spawnTimer=rand(1200,2600); }
+
+    // 동물 이동
+    animals.forEach(a=>{
+      a.wobble += dt*0.01;
+      if(a.dead){ a.vx*=0.9; return; }
+      if(a.strong){
+        // 플레이어 쪽으로 천천히 추적
+        const d=player.x-a.x; a.x += Math.sign(d)*Math.min(Math.abs(d),0.6) ;
+        a.x += a.vx*0.3;
+      } else {
+        a.x += a.vx*1.4;
+        // 가까운 포식자(플레이어)에서 도망
+        if(Math.abs(a.x-player.x)<120) a.x += Math.sign(a.x-player.x)*1.2;
+      }
+    });
+
+    // 가장 가까운 대상
+    const reach = player.size*1.3 + 40;
+    let nearWeak=null, nearCarcass=null, nearStrong=null, dmin=1e9;
+    animals.forEach(a=>{
+      const d=Math.abs(a.x-player.x);
+      if(d<reach){
+        if(a.strong && !a.dead){ if(d<dmin){dmin=d;} nearStrong = (!nearStrong||d<Math.abs(nearStrong.x-player.x))?a:nearStrong; }
+        else if(!a.strong && a.dead && !a.eaten){ nearCarcass = (!nearCarcass||d<Math.abs(nearCarcass.x-player.x))?a:nearCarcass; }
+        else if(!a.strong && !a.dead){ nearWeak = (!nearWeak||d<Math.abs(nearWeak.x-player.x))?a:nearWeak; }
+      }
+    });
+
+    // 🦵 공격
+    if(ev.kick){
+      if(nearWeak){ nearWeak.dead=true; nearWeak.vx*=0.3; SFX.kick();
+        floaters.push({x:nearWeak.x,y:groundY()-60,txt:'잡았다!',t:0,col:'#ffd24d'}); player.dir=nearWeak.x>player.x?1:-1; }
+      else if(nearStrong){ SFX.hit();
+        floaters.push({x:player.x,y:groundY()-90,txt:'강적엔 안통해!',t:0,col:'#ff6b6b'}); }
+      else { SFX.kick(); }
+    }
+    // 🙆 먹기
+    if(ev.eat){
+      if(nearCarcass){ nearCarcass.eaten=true; player.grown++; player.eatFlash=400; SFX.eat();
+        floaters.push({x:player.x,y:groundY()-90,txt:'냠냠 +1 ('+player.grown+'/'+GROW_TARGET+')',t:0,col:'#7be0ff'});
+        setTimeout(()=>{ animals=animals.filter(a=>a!==nearCarcass); }, 250);
+        if(player.grown>=GROW_TARGET){ state=STATE.GROWN; grownTimer=0; SFX.grow(); }
+      }
+    }
+    // 🔄 회피
+    if(ev.turn && nearStrong){
+      const away = nearStrong.x>player.x ? -1:1;
+      player.x += away*120; player.dir=away; player.avoidFlash=500; SFX.kick();
+      nearStrong.x -= away*60;
+      floaters.push({x:player.x,y:groundY()-90,txt:'휙! 피했다',t:0,col:'#b8ff8a'});
+    }
+
+    // 강한 공룡과 충돌 → 피해
+    animals.forEach(a=>{
+      if(a.strong && !a.dead && Math.abs(a.x-player.x)<player.size*0.7+a.size*0.5){
+        if(player.avoidFlash<=0 && player.hurtFlash<=0){
+          player.hurtFlash=600; SFX.hurt();
+          if(player.grown>0){ player.grown--; floaters.push({x:player.x,y:groundY()-90,txt:'물렸다! -1',t:0,col:'#ff5e5e'}); }
+          else floaters.push({x:player.x,y:groundY()-90,txt:'위험!',t:0,col:'#ff5e5e'});
+          // 넉백
+          player.x += Math.sign(player.x-a.x)*100; player.x=clamp(player.x,W*0.06,W*0.94);
+        }
+      }
+    });
+
+    // 화면 밖 정리
+    animals = animals.filter(a=> a.x>-120 && a.x<W+120 );
+
+    // 안내 팁
+    if(nearStrong) tip('🔄 위험! 몸을 회전해서 피하세요');
+    else if(nearCarcass) tip('🙆 양팔 벌렸다 모으기로 먹어요!');
+    else if(nearWeak) tip('🦵 발차기로 공격!');
+    else tip('🦖 몸을 기울여 사냥감을 찾아 걸어다니세요  ('+player.grown+'/'+GROW_TARGET+')');
+  }
+
+  // -------- GROWN (성장 연출) --------
+  if(state===STATE.GROWN){
+    grownTimer+=dt;
+    tip('🎉 8마리를 먹고 다 자랐다! 배우자를 찾아 나서자…');
+    animals.forEach(a=> a.x += a.vx*1.5 ); // 흩어짐
+    if(grownTimer>2200){
+      state=STATE.MATE;
+      animals=[];
+      mate = { x: player.x<W*0.5? W*0.85: W*0.15, y:0, reps:0, dir: player.x<W*0.5?-1:1, hearts:[] };
+    }
+  }
+
+  // -------- MATE --------
+  if(state===STATE.MATE){
+    mate.y=groundY()-player.size*0.5;
+    const near = Math.abs(mate.x-player.x) < player.size*1.6+40;
+    // 배우자도 살짝 다가옴
+    if(!near) mate.x += Math.sign(player.x-mate.x)*0.6;
+    if(ev.mate){
+      if(near){ mate.reps++; SFX.mate(); player.dir = mate.x>player.x?1:-1;
+        mate.hearts.push({x:(player.x+mate.x)/2,y:groundY()-100,t:0});
+        floaters.push({x:(player.x+mate.x)/2,y:groundY()-70,txt:'꼬리 탁! ('+mate.reps+'/3)',t:0,col:'#ff9ad6'});
+        if(mate.reps>=3){
+          state=STATE.WIN; SFX.baby();
+          baby={x:(player.x+mate.x)/2,y:groundY()-20,t:0};
+        }
+      } else {
+        floaters.push({x:player.x,y:groundY()-90,txt:'배우자에게 더 다가가요',t:0,col:'#ffd24d'});
+      }
+    }
+    mate.hearts.forEach(h=> h.t+=dt);
+    mate.hearts = mate.hearts.filter(h=>h.t<1200);
+    if(near) tip('🙌 만세 올렸다 내리기 반복! 꼬리를 부딪혀요 ('+mate.reps+'/3)');
+    else tip('💕 배우자에게 다가가세요 (몸 기울이기)');
+  }
+
+  // -------- WIN --------
+  if(state===STATE.WIN){
+    baby.t+=dt;
+    tip('🎉 아기 공룡이 태어났어요! [R] 다시 시작');
+  }
+
+  // floaters
+  floaters.forEach(f=> f.t+=dt );
+  floaters = floaters.filter(f=>f.t<1400);
+}
+
+function render(dt){
+  // 동물
+  if(state===STATE.HUNT || state===STATE.GROWN){ animals.forEach(drawAnimal); }
+
+  // EGG
+  if(state===STATE.EGG){ drawEgg(player.x, groundY()-50, crackLevel); }
+
+  // 배우자
+  if(state===STATE.MATE || state===STATE.WIN){
+    if(mate){
+      drawPlayerDino(mate.x, groundY()-player.size*0.5, player.size, mate.dir, performance.now()*0.005,
+        {color:'#d86fb0', dark:'#a8437f'});
+      mate.hearts.forEach(h=>{ gctx.save(); gctx.globalAlpha=1-h.t/1200; gctx.font='28px sans-serif';
+        gctx.fillText('💗', h.x-14, h.y - h.t*0.03); gctx.restore(); });
+    }
+  }
+
+  // 플레이어
+  if(player.born){
+    const opts={};
+    if(player.hurtFlash>0 && (Math.floor(player.hurtFlash/80)%2===0)) opts.flash='#ff2b2b';
+    else if(player.eatFlash>0) opts.flash='#7be0ff';
+    else if(player.avoidFlash>0) opts.flash='#b8ff8a';
+    drawPlayerDino(player.x, player.y, player.size, player.dir, player.walkPhase, opts);
+  }
+
+  // 아기
+  if(state===STATE.WIN && baby){
+    const bob=Math.sin(baby.t*0.006)*6;
+    drawPlayerDino(baby.x, groundY()-18+bob, 22, player.dir, baby.t*0.01, {color:'#ffd24d',dark:'#e0a020'});
+    gctx.font='24px sans-serif'; gctx.fillText('✨', baby.x-30, groundY()-50);
+    gctx.fillText('✨', baby.x+30, groundY()-60);
+  }
+
+  // floaters
+  floaters.forEach(f=>{
+    gctx.save(); gctx.globalAlpha=clamp(1-f.t/1400,0,1);
+    gctx.font='bold 20px "Trebuchet MS"'; gctx.fillStyle=f.col; gctx.textAlign='center';
+    gctx.strokeStyle='rgba(0,0,0,.6)'; gctx.lineWidth=4;
+    gctx.strokeText(f.txt, f.x, f.y - f.t*0.04);
+    gctx.fillText(f.txt, f.x, f.y - f.t*0.04); gctx.restore();
+  });
+  gctx.textAlign='left';
+
+  // 성장 게이지 (HUNT)
+  if(state===STATE.HUNT || state===STATE.GROWN){
+    const bw=260,bh=22,bx=W/2-bw/2,by=24;
+    gctx.fillStyle='rgba(0,0,0,.45)'; rrect(bx,by,bw,bh,11);
+    gctx.fillStyle='#ffd24d'; rrect(bx+3,by+3,(bw-6)*clamp(player.grown/GROW_TARGET,0,1),bh-6,8);
+    gctx.fillStyle='#fff'; gctx.font='bold 14px sans-serif'; gctx.textAlign='center';
+    gctx.fillText('성장 '+player.grown+' / '+GROW_TARGET, W/2, by+16); gctx.textAlign='left';
+  }
+
+  // WIN 큰 텍스트
+  if(state===STATE.WIN){
+    gctx.save(); gctx.textAlign='center';
+    gctx.font='bold 44px "Trebuchet MS"'; gctx.fillStyle='#ffe27a';
+    gctx.strokeStyle='#000'; gctx.lineWidth=6;
+    gctx.strokeText('🎉 아기 공룡 탄생! 🦖', W/2, H*0.2);
+    gctx.fillText('🎉 아기 공룡 탄생! 🦖', W/2, H*0.2);
+    gctx.font='20px sans-serif'; gctx.fillStyle='#fff';
+    gctx.fillText('[R] 키를 눌러 다시 시작', W/2, H*0.2+40);
+    gctx.restore(); gctx.textAlign='left';
+  }
+}
+
+function tip(t){ tipEl.textContent=t; }
+
+// =========================================================================
+//  시작 / 입력
+// =========================================================================
+let camera=null;
+startBtn.addEventListener('click', start);
+
+async function start(){
+  startBtn.disabled=true; startBtn.textContent='카메라 연결 중…';
+  try{
+    actx = new (window.AudioContext||window.webkitAudioContext)();
+  }catch(e){}
+  try{
+    camera = new Camera(video, {
+      onFrame: async()=>{ await pose.send({image:video}); },
+      width:640, height:480
+    });
+    await camera.start();
+    statusEl.textContent='✅ 인식 중 — 전신을 보여주세요';
+    overlay.classList.add('hidden');
+    running=true;
+    initGame(); initBg();
+    state=STATE.EGG;
+  }catch(err){
+    console.error(err);
+    statusEl.textContent='❌ 카메라 오류: '+err.message;
+    startBtn.disabled=false; startBtn.textContent='▶ 다시 시도';
+    alert('카메라를 사용할 수 없습니다. 브라우저 카메라 권한을 허용해 주세요.\n'+err.message);
+  }
+}
+
+function restart(){
+  initGame(); initBg(); state=STATE.EGG;
+  floaters=[]; tip('');
+}
+
+window.addEventListener('keydown',e=>{
+  if(e.key==='d'||e.key==='D'){ showSkeleton=!showSkeleton; }
+  if(e.key==='r'||e.key==='R'){ if(running) restart(); }
+  if(e.key==='ArrowLeft') keyLeft=true;
+  if(e.key==='ArrowRight') keyRight=true;
+});
+window.addEventListener('keyup',e=>{
+  if(e.key==='ArrowLeft') keyLeft=false;
+  if(e.key==='ArrowRight') keyRight=false;
+});
+
+// 시작
+initBg();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
