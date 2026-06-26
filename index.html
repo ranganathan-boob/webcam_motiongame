@@ -32,6 +32,7 @@
   .bar.eat   > span { background:linear-gradient(90deg,#7be0ff,#3a8cff); }
   .bar.mate  > span { background:linear-gradient(90deg,#ff9ad6,#ff4da6); }
   .bar.turn  > span { background:linear-gradient(90deg,#b8ff8a,#36c93c); }
+  .bar.jump  > span { background:linear-gradient(90deg,#fff0a8,#ff9e1b); }
   .fired { box-shadow:0 0 10px 2px #fff; }
 
   /* 오버레이 메시지 */
@@ -76,6 +77,8 @@
       <div class="bar mate" id="mateBar"><span></span></div></div>
     <div class="meter"><div class="lbl"><span>🔄 몸회전(회피)</span><span id="turnPct">0%</span></div>
       <div class="bar turn" id="turnBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>⬆️ 점프(뛰어넘기)</span><span id="jumpPct">0%</span></div>
+      <div class="bar jump" id="jumpBar"><span></span></div></div>
   </div>
 
   <div id="tip"></div>
@@ -89,10 +92,12 @@
       🦵 <b>공격</b> : 발차기 모션 → 가까운 약한 동물을 잡습니다<br>
       🙆 <b>먹기</b> : 양팔을 수평으로 벌렸다 모으기 → 사냥감을 먹어 성장(8마리)<br>
       🔄 <b>회피</b> : 몸을 옆으로 회전 → 강한 공룡의 반대편으로 돌아섭니다<br>
+      ⬆️ <b>점프</b> : 몸을 위로 솟구치면(또는 [↑]) 점프! 강한 공룡을 <b>뛰어넘어</b> 피합니다 (양쪽에서 와도 탈출)<br>
+      ❤️ <b>체력</b> : 강한 공룡에게 <b>15번</b> 부딪히면 죽습니다<br>
       🙌 <b>번식</b> : 다 자란 뒤 배우자 앞에서 만세 올렸다 내리기 반복 → 꼬리를 부딪혀 아기 공룡 탄생!
     </p>
     <button id="startBtn">▶ 카메라 켜고 시작</button>
-    <div class="keys">키보드: [D] 디버그 스켈레톤 · [R] 다시 시작 · [←/→] 키보드 이동(보조)</div>
+    <div class="keys">키보드: [D] 디버그 · [R] 다시 시작 · [←/→] 이동 · [↑] 점프 · [Space] 알 깨기</div>
   </div>
 </div>
 
@@ -200,11 +205,11 @@ function drawCam(res){
 // =========================================================================
 const MX = {
   // 게이지 0..1 (UI)
-  kick:0, eat:0, mate:0, turn:0,
+  kick:0, eat:0, mate:0, turn:0, jump:0,
   // 내부 상태
-  eatOpen:false, mateUp:false, kickCool:0, turnState:false,
+  eatOpen:false, mateUp:false, kickCool:0, turnState:false, jumpCool:0, bodyBase:null,
   // 이벤트 플래그(게임루프가 소비)
-  evKick:false, evEat:false, evMate:false, evTurn:false,
+  evKick:false, evEat:false, evMate:false, evTurn:false, evJump:false,
   // 이동용
   leanX:0.5, // 0(왼)~1(오), 미러 적용
   motionEnergy:0,
@@ -298,6 +303,19 @@ function updateMotions(){
   if(turnVal>0.7 && !MX.turnState){ MX.turnState=true; MX.evTurn=true; flash('turnBar'); }
   if(turnVal<0.4) MX.turnState=false;
 
+  // ---- ⬆️ 점프 : 몸 전체가 위로 솟구침(어깨 중심이 평소보다 위로) ----
+  let jumpVal = 0;
+  if(vis(L.LSH)&&vis(L.RSH)){
+    const by = (ly(L.LSH)+ly(L.RSH))/2;       // 어깨 중심 y (작을수록 위)
+    if(MX.bodyBase===null) MX.bodyBase = by;
+    // 서 있는 평소 높이는 천천히 추적, 갑자기 위로 뜬 건 빠르게 감지
+    MX.bodyBase = MX.bodyBase*0.94 + by*0.06;
+    jumpVal = clamp((MX.bodyBase - by)/0.09, 0, 1);
+  }
+  MX.jump = jumpVal;
+  if(MX.jumpCool>0) MX.jumpCool -= 16;
+  if(jumpVal>0.55 && MX.jumpCool<=0){ MX.evJump=true; MX.jumpCool=700; flash('jumpBar'); }
+
   updateMeterUI();
 }
 
@@ -309,6 +327,7 @@ function updateMeterUI(){
   setBar('eatBar','eatPct',MX.eat);
   setBar('mateBar','matePct',MX.mate);
   setBar('turnBar','turnPct',MX.turn);
+  setBar('jumpBar','jumpPct',MX.jump);
 }
 
 function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
@@ -318,7 +337,8 @@ function rand(a,b){ return a+Math.random()*(b-a); }
 // =========================================================================
 //  게임 상태
 // =========================================================================
-const STATE = { TITLE:'title', EGG:'egg', HUNT:'hunt', GROWN:'grown', MATE:'mate', WIN:'win' };
+const STATE = { TITLE:'title', EGG:'egg', HUNT:'hunt', GROWN:'grown', MATE:'mate', WIN:'win', GAMEOVER:'gameover' };
+const MAX_HITS = 15;
 let state = STATE.TITLE;
 
 const GROW_TARGET = 8;
@@ -330,7 +350,8 @@ function initGame(){
   groundY = ()=> H*0.82;
   player = {
     x: W*0.5, y:0, vx:0, dir:1, size:48, baseSize:48,
-    grown:0, hurtFlash:0, avoidFlash:0, eatFlash:0, walkPhase:0, born:false
+    grown:0, hits:0, jumpZ:0, vz:0,
+    hurtFlash:0, avoidFlash:0, eatFlash:0, walkPhase:0, born:false
   };
   animals = [];
   floaters = [];
@@ -625,12 +646,12 @@ function loop(){
 }
 
 let running=false;
-let keyLeft=false,keyRight=false;
+let keyLeft=false,keyRight=false,keyUp=false;
 
 function update(dt){
   // 이벤트 소비 플래그 스냅샷
-  const ev = { kick:MX.evKick, eat:MX.evEat, mate:MX.evMate, turn:MX.evTurn };
-  MX.evKick=MX.evEat=MX.evMate=MX.evTurn=false;
+  const ev = { kick:MX.evKick, eat:MX.evEat, mate:MX.evMate, turn:MX.evTurn, jump:MX.evJump };
+  MX.evKick=MX.evEat=MX.evMate=MX.evTurn=MX.evJump=false;
 
   // -------- EGG --------
   if(state===STATE.EGG){
@@ -655,8 +676,22 @@ function update(dt){
   player.x += mv;
   player.x = clamp(player.x, W*0.06, W*0.94);
   if(Math.abs(mv)>0.4){ player.dir = mv>0?1:-1; player.walkPhase += Math.abs(mv)*0.05; }
-  player.y = groundY()-player.size*0.5;
   player.size = player.baseSize + player.grown*4; // 성장하면 커짐
+
+  // ⬆️ 점프 물리 (땅에 있을 때만 점프 시작)
+  const f = dt/16;
+  if((ev.jump || keyUp) && player.jumpZ<=0 && state!==STATE.WIN){
+    player.vz = 15; SFX.kick();
+    floaters.push({x:player.x,y:groundY()-player.size,txt:'점프!',t:0,col:'#ffd24d'});
+  }
+  keyUp=false;   // 한 번만 점프
+  if(player.jumpZ>0 || player.vz>0){
+    player.jumpZ += player.vz*f;
+    player.vz   -= 0.85*f;          // 중력
+    if(player.jumpZ<=0){ player.jumpZ=0; player.vz=0; }
+  }
+  const airborne = player.jumpZ>10;   // 공중에 떠 있는 동안 무적(강한 공룡 뛰어넘기)
+  player.y = groundY()-player.size*0.5 - player.jumpZ;
 
   if(player.hurtFlash>0) player.hurtFlash-=dt;
   if(player.avoidFlash>0) player.avoidFlash-=dt;
@@ -719,24 +754,32 @@ function update(dt){
       floaters.push({x:player.x,y:groundY()-90,txt:'휙! 피했다',t:0,col:'#b8ff8a'});
     }
 
-    // 강한 공룡과 충돌 → 피해
+    // 강한 공룡과 충돌 → 피해 (공중에 떠 있으면=점프 중이면 안 맞음, 뛰어넘기)
     animals.forEach(a=>{
       if(a.strong && !a.dead && Math.abs(a.x-player.x)<player.size*0.7+a.size*0.5){
-        if(player.avoidFlash<=0 && player.hurtFlash<=0){
-          player.hurtFlash=600; SFX.hurt();
-          if(player.grown>0){ player.grown--; floaters.push({x:player.x,y:groundY()-90,txt:'물렸다! -1',t:0,col:'#ff5e5e'}); }
-          else floaters.push({x:player.x,y:groundY()-90,txt:'위험!',t:0,col:'#ff5e5e'});
+        if(!airborne && player.avoidFlash<=0 && player.hurtFlash<=0){
+          player.hits++; player.hurtFlash=600; SFX.hurt();
+          floaters.push({x:player.x,y:groundY()-90,txt:'물렸다! ('+player.hits+'/'+MAX_HITS+')',t:0,col:'#ff5e5e'});
           // 넉백
           player.x += Math.sign(player.x-a.x)*100; player.x=clamp(player.x,W*0.06,W*0.94);
+          if(player.hits>=MAX_HITS){            // 💀 사망
+            state=STATE.GAMEOVER; SFX.hurt();
+            floaters.push({x:player.x,y:groundY()-120,txt:'쓰러졌다…',t:0,col:'#ff3b3b'});
+          }
         }
+      } else if(a.strong && !a.dead && airborne && Math.abs(a.x-player.x)<player.size*0.9+a.size*0.6){
+        // 점프로 막 뛰어넘는 중
+        if(!a._leaped){ a._leaped=true; floaters.push({x:player.x,y:groundY()-player.size-player.jumpZ-10,txt:'훌쩍! 뛰어넘음',t:0,col:'#fff0a8'}); }
       }
+      if(a.strong && Math.abs(a.x-player.x)>player.size*1.2+a.size) a._leaped=false;
     });
 
     // 화면 밖 정리
     animals = animals.filter(a=> a.x>-120 && a.x<W+120 );
 
     // 안내 팁
-    if(nearStrong) tip('🔄 위험! 몸을 회전해서 피하세요');
+    if(nearStrong && player.jumpZ<=0) tip('🔄 회전 또는 ⬆️ 점프로 강한 공룡을 피하세요!');
+    else if(nearStrong) tip('🔄 위험! 몸을 회전해서 피하세요');
     else if(nearCarcass) tip('🙆 양팔 벌렸다 모으기로 먹어요!');
     else if(nearWeak) tip('🦵 발차기로 공격!');
     else tip('🦖 몸을 기울여 사냥감을 찾아 걸어다니세요  ('+player.grown+'/'+GROW_TARGET+')');
@@ -784,6 +827,11 @@ function update(dt){
     tip('🎉 아기 공룡이 태어났어요! [R] 다시 시작');
   }
 
+  // -------- GAMEOVER --------
+  if(state===STATE.GAMEOVER){
+    tip('💀 강한 공룡에게 '+MAX_HITS+'번 당했습니다… [R] 다시 시작');
+  }
+
   // floaters
   floaters.forEach(f=> f.t+=dt );
   floaters = floaters.filter(f=>f.t<1400);
@@ -791,7 +839,7 @@ function update(dt){
 
 function render(dt){
   // 동물
-  if(state===STATE.HUNT || state===STATE.GROWN){ animals.forEach(drawAnimal); }
+  if(state===STATE.HUNT || state===STATE.GROWN || state===STATE.GAMEOVER){ animals.forEach(drawAnimal); }
 
   // EGG
   if(state===STATE.EGG){ drawEgg(player.x, groundY()-50, crackLevel); }
@@ -808,11 +856,24 @@ function render(dt){
 
   // 플레이어
   if(player.born){
-    const opts={};
-    if(player.hurtFlash>0 && (Math.floor(player.hurtFlash/80)%2===0)) opts.flash='#ff2b2b';
-    else if(player.eatFlash>0) opts.flash='#7be0ff';
-    else if(player.avoidFlash>0) opts.flash='#b8ff8a';
-    drawPlayerDino(player.x, player.y, player.size, player.dir, player.walkPhase, opts);
+    if(state===STATE.GAMEOVER){
+      // 쓰러진 공룡
+      gctx.save(); gctx.translate(player.x, groundY()-player.size*0.3); gctx.rotate(Math.PI*0.5);
+      drawPlayerDino(0,0, player.size, player.dir, 0, {color:'#9a5a3c',dark:'#6e3c22'});
+      gctx.restore();
+    } else {
+      const opts={};
+      if(player.hurtFlash>0 && (Math.floor(player.hurtFlash/80)%2===0)) opts.flash='#ff2b2b';
+      else if(player.eatFlash>0) opts.flash='#7be0ff';
+      else if(player.avoidFlash>0) opts.flash='#b8ff8a';
+      drawPlayerDino(player.x, player.y, player.size, player.dir, player.walkPhase, opts);
+      // 점프 그림자
+      if(player.jumpZ>4){
+        gctx.save(); gctx.globalAlpha=clamp(0.4-player.jumpZ*0.002,0.08,0.4);
+        gctx.fillStyle='#000'; gctx.beginPath();
+        gctx.ellipse(player.x, groundY()-4, player.size*0.6, player.size*0.18, 0,0,6.28); gctx.fill(); gctx.restore();
+      }
+    }
   }
 
   // 아기
@@ -833,13 +894,24 @@ function render(dt){
   });
   gctx.textAlign='left';
 
-  // 성장 게이지 (HUNT)
+  // 성장 게이지 + 체력 (HUNT/GROWN/MATE)
   if(state===STATE.HUNT || state===STATE.GROWN){
     const bw=260,bh=22,bx=W/2-bw/2,by=24;
     gctx.fillStyle='rgba(0,0,0,.45)'; rrect(bx,by,bw,bh,11);
     gctx.fillStyle='#ffd24d'; rrect(bx+3,by+3,(bw-6)*clamp(player.grown/GROW_TARGET,0,1),bh-6,8);
     gctx.fillStyle='#fff'; gctx.font='bold 14px sans-serif'; gctx.textAlign='center';
     gctx.fillText('성장 '+player.grown+' / '+GROW_TARGET, W/2, by+16); gctx.textAlign='left';
+  }
+  // 체력바 (강한 공룡 피격 횟수) — HUNT/GROWN/MATE 동안 표시
+  if(player.born && state!==STATE.WIN && state!==STATE.EGG){
+    const hp = Math.max(0, MAX_HITS-player.hits);
+    const bw=260,bh=16,bx=W/2-bw/2,by=52;
+    gctx.fillStyle='rgba(0,0,0,.45)'; rrect(bx,by,bw,bh,8);
+    const ratio=hp/MAX_HITS;
+    gctx.fillStyle = ratio>0.5?'#5ef07a': ratio>0.25?'#ffd24d':'#ff5e5e';
+    rrect(bx+3,by+3,(bw-6)*ratio,bh-6,6);
+    gctx.fillStyle='#fff'; gctx.font='bold 12px sans-serif'; gctx.textAlign='center';
+    gctx.fillText('❤️ 체력 '+hp+' / '+MAX_HITS, W/2, by+12); gctx.textAlign='left';
   }
 
   // WIN 큰 텍스트
@@ -851,6 +923,21 @@ function render(dt){
     gctx.fillText('🎉 아기 공룡 탄생! 🦖', W/2, H*0.2);
     gctx.font='20px sans-serif'; gctx.fillStyle='#fff';
     gctx.fillText('[R] 키를 눌러 다시 시작', W/2, H*0.2+40);
+    gctx.restore(); gctx.textAlign='left';
+  }
+
+  // GAMEOVER 화면
+  if(state===STATE.GAMEOVER){
+    gctx.save();
+    gctx.fillStyle='rgba(30,0,0,.55)'; gctx.fillRect(0,0,W,H);
+    gctx.textAlign='center';
+    gctx.font='bold 52px "Trebuchet MS"'; gctx.fillStyle='#ff5e5e';
+    gctx.strokeStyle='#000'; gctx.lineWidth=7;
+    gctx.strokeText('💀 GAME OVER', W/2, H*0.42);
+    gctx.fillText('💀 GAME OVER', W/2, H*0.42);
+    gctx.font='22px sans-serif'; gctx.fillStyle='#fff';
+    gctx.fillText('강한 공룡에게 '+MAX_HITS+'번 당했습니다', W/2, H*0.42+44);
+    gctx.fillText('[R] 키를 눌러 다시 시작', W/2, H*0.42+78);
     gctx.restore(); gctx.textAlign='left';
   }
 }
@@ -896,8 +983,10 @@ window.addEventListener('keydown',e=>{
   if(e.key==='d'||e.key==='D'){ showSkeleton=!showSkeleton; }
   if(e.key==='r'||e.key==='R'){ if(running) restart(); }
   if(e.key===' '){ hatchClick=true; }            // 스페이스로 알 깨기
+  if(e.key==='ArrowUp' && !e.repeat){ keyUp=true; }  // ↑ 로 점프(보조)
   if(e.key==='ArrowLeft') keyLeft=true;
   if(e.key==='ArrowRight') keyRight=true;
+  if(['ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
 });
 window.addEventListener('keyup',e=>{
   if(e.key==='ArrowLeft') keyLeft=false;
