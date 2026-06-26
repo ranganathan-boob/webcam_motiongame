@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ 🦖 정글 공룡 모션 게임 — "공부용" 파일 (주석을 아주 자세히 단 버전)
+================================================================================
+
+ 이 파일은 게임 코드(index.html)와 똑같이 동작하지만,
+ "초등학생도 읽고 이해할 수 있게" 설명(주석)을 잔뜩 달아 놓은 버전이에요.
+ (주석 = 컴퓨터는 무시하고, 사람만 읽는 '설명 글'. // 또는 /* */ 로 씁니다.)
+
+ ┌───────────────────────────────────────────────────────────────────────┐
+ │  먼저, 웹페이지는 3가지로 만들어져요. 집 짓기에 비유하면:               │
+ │   1) HTML  = 집의 '뼈대/구조'  (어디에 무엇이 있는지)                   │
+ │   2) CSS   = 집의 '꾸미기'      (색깔, 크기, 위치 같은 디자인)          │
+ │   3) JS    = 집의 '움직임/전기' (버튼 누르면 동작! 게임 로직)           │
+ │       JS = 자바스크립트(JavaScript), 컴퓨터에게 시키는 '명령어'들       │
+ └───────────────────────────────────────────────────────────────────────┘
+
+ 이 게임이 돌아가는 큰 흐름(아주 중요!):
+   ① 웹캠이 내 몸을 찍는다
+   ② "MediaPipe"라는 똑똑한 프로그램이 내 몸의 관절 위치(점 33개)를 알려준다
+   ③ 그 점들을 보고 "발차기 했네!", "만세 했네!" 하고 동작을 알아챈다
+   ④ 알아챈 동작으로 게임 속 공룡을 움직이고, 화면에 그림을 그린다
+   ⑤ ①~④를 1초에 수십 번 반복한다 → 그래서 움직이는 게임처럼 보인다!
+
+ 게임의 단계(상태)는 이렇게 흘러가요:
+   알(EGG) → 사냥(HUNT) → 다 자람(GROWN) → 짝짓기(MATE) → 아기탄생(WIN)
+                                  ↘ 강한 공룡에게 15번 맞으면 → 게임오버(GAMEOVER)
+================================================================================
+-->
+<html lang="ko"><!-- lang="ko" : 이 페이지는 '한국어' 라는 뜻 -->
+<head>
+<!-- head(머리) 안에는 '눈에 직접 안 보이는 설정'들을 적어요 -->
+<meta charset="UTF-8"><!-- 글자를 'UTF-8' 방식으로 읽어라 → 한글이 안 깨짐 -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0"><!-- 휴대폰 화면 크기에 맞추기 -->
+<title>🦖 정글 공룡 모션 게임</title><!-- 브라우저 탭에 보이는 제목 -->
+
+<style>
+/* ============================================================================
+   여기는 CSS (꾸미기) 구역입니다.  <style> ~ </style> 사이에 적어요.
+   규칙 모양:  "누구를"  {  "어떻게 꾸밀까";  }
+   예) #game { width:100%; }  →  id가 game인 것의 가로폭을 100%로
+   - 색은 #뒤에 6자리(빨강초록파랑) 16진수. 예) #ff0000 = 빨강
+   - px = 픽셀(화면의 작은 점 1개 크기 단위)
+============================================================================ */
+
+  /* '*' 는 '모든 것'. 모든 요소의 바깥여백(margin)/안여백(padding)을 0으로 깨끗이 */
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  /* html과 body(웹페이지 전체)의 기본 설정: 높이 꽉 채우고, 어두운 배경, 글꼴 지정 */
+  html,body { height:100%; background:#0a1208; color:#eaffea; font-family:"Trebuchet MS","Segoe UI",sans-serif; overflow:hidden; }
+  /* overflow:hidden → 스크롤바 안 생기게(게임이라 화면이 안 움직이게) */
+
+  #wrap { position:relative; width:100vw; height:100vh; }/* 게임 전체를 담는 상자. vw/vh=화면의 가로/세로 100% */
+  #game { display:block; width:100%; height:100%; }/* 게임 그림을 그릴 도화지(canvas). 화면 꽉 채움 */
+
+  /* ----- 오른쪽 위 '내 웹캠 영상' 작은 상자 ----- */
+  #camBox {
+    position:absolute; right:14px; top:14px; width:240px; height:180px; /* 오른쪽 위에 딱 붙임 */
+    border:3px solid #6fd66f; border-radius:12px; overflow:hidden;       /* 초록 테두리 + 둥근 모서리 */
+    box-shadow:0 6px 24px rgba(0,0,0,.6); background:#000; z-index:20;    /* 그림자 + z-index(높을수록 앞에 보임) */
+  }
+  #camBox video { display:none; }/* 진짜 비디오 태그는 숨김(아래 캔버스에 다시 그려서 보여줄 거라서) */
+  #camCanvas { position:absolute; inset:0; width:100%; height:100%; }/* 웹캠 영상 + 뼈대그림을 그릴 작은 캔버스 */
+  #camLabel { position:absolute; left:6px; bottom:4px; font-size:11px; color:#bff5bf;
+    text-shadow:0 1px 2px #000; z-index:21; }/* '🎥 내 모션' 글자 */
+
+  /* ----- 오른쪽 '모션 게이지'(동작을 얼마나 크게 했는지 보여주는 막대들) ----- */
+  #meters { position:absolute; right:14px; top:202px; width:240px; z-index:20; font-size:12px; }
+  .meter { margin-bottom:6px; }/* 게이지 하나하나 사이 간격 */
+  .meter .lbl { display:flex; justify-content:space-between; margin-bottom:2px; text-shadow:0 1px 2px #000;}/* 이름 ↔ 퍼센트 양끝 정렬 */
+  .bar { height:9px; background:rgba(0,0,0,.45); border:1px solid #3a6b3a; border-radius:6px; overflow:hidden; }/* 막대의 빈 통 */
+  .bar > span { display:block; height:100%; width:0%; transition:width .06s linear; }/* 통 안에서 차오르는 색칠 부분. width를 JS가 바꿈 */
+  /* 게이지 종류마다 색깔(그라데이션=두 색이 섞이는 효과) 다르게 */
+  .bar.kick  > span { background:linear-gradient(90deg,#ffd24d,#ff5e3a); }/* 발차기=주황 */
+  .bar.eat   > span { background:linear-gradient(90deg,#7be0ff,#3a8cff); }/* 먹기=파랑 */
+  .bar.mate  > span { background:linear-gradient(90deg,#ff9ad6,#ff4da6); }/* 번식=분홍 */
+  .bar.turn  > span { background:linear-gradient(90deg,#b8ff8a,#36c93c); }/* 회전=초록 */
+  .bar.jump  > span { background:linear-gradient(90deg,#fff0a8,#ff9e1b); }/* 점프=노랑 */
+  .fired { box-shadow:0 0 10px 2px #fff; }/* 동작이 '딱!' 인식되면 잠깐 하얗게 빛나는 효과 */
+
+  /* ----- 시작할 때 뜨는 '설명 화면'(오버레이=화면을 덮는 막) ----- */
+  #overlay { position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; z-index:30; /* 화면 정중앙 정렬 */
+    background:radial-gradient(circle at center, rgba(8,20,8,.55), rgba(4,10,4,.92)); /* 가운데가 밝은 어두운 막 */
+    padding:24px; }
+  #overlay h1 { font-size:42px; color:#ffe27a; text-shadow:0 3px 10px #000; margin-bottom:10px; letter-spacing:1px;}
+  #overlay p  { font-size:17px; max-width:640px; line-height:1.6; color:#dffadf; margin-bottom:8px; text-shadow:0 2px 4px #000;}
+  #overlay .keys { font-size:14px; color:#a7e6a7; margin-top:10px; }
+  #startBtn { margin-top:22px; padding:14px 34px; font-size:20px; font-weight:bold;
+    background:linear-gradient(180deg,#7be07b,#2f9b2f); color:#06250a; border:none;
+    border-radius:30px; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.5);}/* 초록 시작 버튼 */
+  #startBtn:hover { filter:brightness(1.1); transform:translateY(-1px); }/* 마우스 올리면 살짝 밝고 위로 */
+  .hidden { display:none !important; }/* 이 클래스가 붙으면 '안 보이게'. JS가 시작할 때 오버레이에 붙여서 숨김 */
+
+  #status { position:absolute; left:14px; top:14px; z-index:20; font-size:13px;
+    color:#bff5bf; text-shadow:0 1px 2px #000; background:rgba(0,0,0,.35);
+    padding:6px 10px; border-radius:8px; }/* 왼쪽 위 '상태 글자'(카메라 준비중, 진행중 등) */
+  #tip { position:absolute; left:50%; bottom:18px; transform:translateX(-50%);
+    z-index:20; font-size:18px; color:#fff; text-shadow:0 2px 6px #000;
+    background:rgba(0,0,0,.4); padding:8px 18px; border-radius:20px; }/* 화면 아래 가운데 '지금 뭘 하라'는 안내 글 */
+</style>
+</head>
+
+<body>
+<!-- ============================================================================
+     여기는 HTML (뼈대) 구역입니다.  <body> 안의 내용이 실제 화면에 나와요.
+     <div> = 그냥 '상자'(네모 칸). id="이름" 으로 이름표를 붙여 JS/CSS가 찾아 씁니다.
+============================================================================ -->
+<div id="wrap"><!-- 모든 것을 담는 가장 큰 상자 -->
+  <canvas id="game"></canvas><!-- ★ 게임 그림을 그리는 큰 도화지(캔버스). 공룡/동물/배경 전부 여기에 그림 -->
+
+  <div id="status">카메라 준비 중…</div><!-- 왼쪽 위 상태 글자 -->
+
+  <div id="camBox"><!-- 오른쪽 위 웹캠 상자 -->
+    <video id="video" playsinline></video><!-- 웹캠 영상이 들어오는 곳(숨겨둠) -->
+    <canvas id="camCanvas"></canvas><!-- 그 영상 + 몸 뼈대를 그려서 보여주는 작은 도화지 -->
+  </div>
+  <div id="camLabel">🎥 내 모션</div>
+
+  <div id="meters"><!-- 오른쪽 게이지 5개 묶음 -->
+    <!-- 게이지 1개 구조: [이름 + 퍼센트] 그리고 [막대]. 막대 안 <span>의 너비를 JS가 바꿔서 차오르게 함 -->
+    <div class="meter"><div class="lbl"><span>🦵 발차기(공격)</span><span id="kickPct">0%</span></div>
+      <div class="bar kick" id="kickBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🙆 양팔벌리기(먹기)</span><span id="eatPct">0%</span></div>
+      <div class="bar eat" id="eatBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🙌 만세(번식)</span><span id="matePct">0%</span></div>
+      <div class="bar mate" id="mateBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>🔄 몸회전(회피)</span><span id="turnPct">0%</span></div>
+      <div class="bar turn" id="turnBar"><span></span></div></div>
+    <div class="meter"><div class="lbl"><span>⬆️ 점프(뛰어넘기)</span><span id="jumpPct">0%</span></div>
+      <div class="bar jump" id="jumpBar"><span></span></div></div>
+  </div>
+
+  <div id="tip"></div><!-- 화면 아래 안내 글(처음엔 비어 있고 JS가 채움) -->
+
+  <div id="overlay"><!-- 시작 설명 화면 -->
+    <h1>🦖 정글의 육식공룡</h1>
+    <p>웹캠 앞에서 <b>온몸</b>으로 공룡을 조종하세요. 전신이 화면에 보이도록 한두 걸음 물러서면 인식이 잘 됩니다.</p>
+    <p style="text-align:left">
+      🥚 <b>알 깨기</b> : 몸을 움직여 알을 깨고 태어납니다<br>
+      ⬅️➡️ <b>이동</b> : 몸을 좌/우로 기울이면 공룡이 걸어갑니다<br>
+      🦵 <b>공격</b> : 발차기 모션 → 가까운 약한 동물을 잡습니다<br>
+      🙆 <b>먹기</b> : 양팔을 수평으로 벌렸다 모으기 → 사냥감을 먹어 성장(8마리)<br>
+      🔄 <b>회피</b> : 몸을 옆으로 회전 → 강한 공룡의 반대편으로 돌아섭니다<br>
+      ⬆️ <b>점프</b> : 몸을 위로 솟구치면(또는 [↑]) 점프! 강한 공룡을 <b>뛰어넘어</b> 피합니다 (양쪽에서 와도 탈출)<br>
+      ❤️ <b>체력</b> : 강한 공룡에게 <b>15번</b> 부딪히면 죽습니다<br>
+      🙌 <b>번식</b> : 다 자란 뒤 배우자 앞에서 만세 올렸다 내리기 반복 → 꼬리를 부딪혀 아기 공룡 탄생!
+    </p>
+    <button id="startBtn">▶ 카메라 켜고 시작</button><!-- 누르면 JS의 start() 함수가 실행됨 -->
+    <div class="keys">키보드: [D] 디버그 · [R] 다시 시작 · [←/→] 이동 · [↑] 점프 · [Space] 알 깨기</div>
+  </div>
+</div>
+
+<!-- ============================================================================
+     아래 3줄: 인터넷에서 'MediaPipe'라는 똑똑한 도구를 빌려옵니다.
+     이게 웹캠 영상을 보고 사람 몸의 관절(점 33개) 위치를 찾아줘요. (인터넷 연결 필요!)
+     - camera_utils : 웹캠을 켜고 영상을 한 장씩 가져오는 도우미
+     - drawing_utils: 몸의 뼈대(선)를 그려주는 도우미
+     - pose         : 진짜 '몸 관절 찾기' 인공지능
+============================================================================ -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+<script>
+/* ============================================================================
+   여기부터 끝까지가 JS (자바스크립트) = 게임을 '실제로 움직이게' 하는 명령어들.
+
+   꼭 알아둘 기초 단어:
+   - 변수(variable): 값을 담아두는 '이름표 붙은 상자'.
+        let 나이 = 10;   → '나이'라는 상자에 10을 넣음 (let=바꿀 수 있는 상자)
+        const 원주율 = 3.14; → const=한 번 정하면 못 바꾸는 상자
+   - 함수(function): 자주 쓰는 명령어 묶음에 이름을 붙인 것. '요리 레시피' 같아요.
+        function 인사() { ... }  → 이렇게 만들고
+        인사();                  → 이렇게 부르면(호출) 안의 내용이 실행됨
+   - 객체(object):  { 키:값, 키:값 } 모양으로 여러 정보를 한 상자에 묶음.
+        예) const 강아지 = { 이름:"바둑이", 나이:3 };  →  강아지.이름 = "바둑이"
+   - 배열(array): [ 1, 2, 3 ] 처럼 여러 개를 '순서대로' 담는 상자.
+   - if(조건){ } : '만약 조건이 맞으면 { } 안을 실행해라'
+   - for(...) / forEach : '여러 번 반복해라'
+============================================================================ */
+
+// ---------- (1) HTML 요소들을 JS로 '데려오기' ----------
+// document.getElementById('이름') = HTML에서 그 id를 가진 것을 찾아오기.
+// 찾아온 걸 변수(상자)에 담아두면, 앞으로 짧은 이름으로 편하게 쓸 수 있어요.
+const game   = document.getElementById('game');   // 큰 게임 도화지(canvas)
+const gctx   = game.getContext('2d');             // ★그 도화지에 그림 그리는 '붓'(context). 거의 모든 그리기는 gctx로!
+const video  = document.getElementById('video');  // 웹캠 영상 태그
+const camCv  = document.getElementById('camCanvas'); // 작은 웹캠 도화지
+const cctx   = camCv.getContext('2d');            // 작은 도화지의 붓
+const overlay= document.getElementById('overlay');// 시작 설명 막
+const startBtn = document.getElementById('startBtn'); // 시작 버튼
+const statusEl = document.getElementById('status');   // 왼쪽 위 상태 글자
+const tipEl  = document.getElementById('tip');        // 아래 안내 글
+
+// ---------- (2) 화면(도화지) 크기 정하기 ----------
+let W = 0, H = 0; // W=가로폭(Width), H=세로높이(Height)를 담을 상자. 처음엔 0.
+function resize(){
+  // 도화지의 실제 크기를 '브라우저 창 크기'에 딱 맞춤
+  W = game.width  = window.innerWidth;  // 창의 가로 길이
+  H = game.height = window.innerHeight; // 창의 세로 길이
+}
+window.addEventListener('resize', resize); // 창 크기가 바뀌면(resize) resize함수를 다시 부름
+resize();                                  // 처음에 한 번 실행해서 크기 정하기
+camCv.width = 240; camCv.height = 180;     // 작은 웹캠 도화지는 240 x 180 으로 고정
+
+// =========================================================================
+//  (3) 소리 만들기 (WebAudio)  — mp3 파일 없이, 컴퓨터가 '삑-' 소리를 즉석에서 만듦
+// =========================================================================
+let actx = null; // 소리를 만드는 '소리 공장'(AudioContext). 시작 버튼 누를 때 켜짐.
+// beep = 하나의 '삑' 소리를 내는 함수.
+//   freq=음 높이(숫자 클수록 높은 소리), dur=길이(초), type=소리 모양, vol=크기
+function beep(freq, dur=0.12, type='square', vol=0.2){
+  if(!actx) return; // 소리 공장이 아직 안 켜졌으면 그냥 끝(아무 소리 안 냄)
+  const o = actx.createOscillator(), g = actx.createGain(); // o=소리내는 장치, g=볼륨조절기
+  o.type=type; o.frequency.value=freq;                      // 소리 모양과 높이 설정
+  g.gain.setValueAtTime(vol, actx.currentTime);             // 처음 볼륨
+  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime+dur); // 점점 작아지며 사라지게
+  o.connect(g); g.connect(actx.destination);                // 장치들을 스피커까지 선으로 연결
+  o.start(); o.stop(actx.currentTime+dur);                  // 소리 시작 → dur초 뒤 멈춤
+}
+// SFX = 게임 상황별 '효과음 모음'. 각각 beep을 조합해서 멜로디처럼 만든 것.
+// setTimeout(()=>..., 120) = '120밀리초(0.12초) 뒤에 ...을 실행해라' → 두 음을 이어 연주.
+const SFX = {
+  hatch: ()=>{ beep(330,.12,'sine'); setTimeout(()=>beep(523,.18,'sine'),120); }, // 알 부화: 도→솔 (밝게)
+  kick:  ()=>{ beep(180,.10,'square',.25); },                                     // 발차기: 낮고 짧게 '퍽'
+  hit:   ()=>{ beep(90,.18,'sawtooth',.3); },                                     // 헛침: 둔탁하게
+  eat:   ()=>{ beep(440,.07,'triangle'); setTimeout(()=>beep(660,.09,'triangle'),70); }, // 먹기: 냠냠
+  grow:  ()=>{ beep(523,.1,'sine'); setTimeout(()=>beep(784,.18,'sine'),100); },  // 성장: 띠링↑
+  hurt:  ()=>{ beep(140,.25,'sawtooth',.3); },                                    // 다침: 아야
+  mate:  ()=>{ beep(660,.1,'sine'); setTimeout(()=>beep(880,.12,'sine'),90); setTimeout(()=>beep(1046,.2,'sine'),180); }, // 짝짓기: 3음 상승
+  baby:  ()=>{ beep(880,.1,'sine'); setTimeout(()=>beep(1318,.25,'sine'),120); }, // 아기탄생: 축하
+};
+
+// =========================================================================
+//  (4) 포즈(몸 관절) 인식 — MediaPipe 가 알려준 점들을 받아오는 부분
+// =========================================================================
+let landmarks = null;     // ★landmarks = 몸의 관절 점 33개가 담길 상자. 아직 없으면 null(비어있음).
+let poseReady = false;    // 몸이 인식됐는지 true/false
+let lastPoseTime = 0;     // 마지막으로 몸을 인식한 시각(끊김 감지에 사용)
+let showSkeleton = true;  // 웹캠에 뼈대를 그릴지 말지([D]키로 켜고 끔)
+
+// L = 관절 번호 사전. MediaPipe는 점마다 0~32 번호를 줘요. 숫자만 보면 헷갈리니 이름을 붙임.
+//  (NOSE=코, SH=어깨, EL=팔꿈치, WR=손목, HIP=엉덩이, KNE=무릎, ANK=발목 / L=왼, R=오)
+const L = {
+  NOSE:0, LSH:11, RSH:12, LEL:13, REL:14, LWR:15, RWR:16,
+  LHIP:23, RHIP:24, LKNE:25, RKNE:26, LANK:27, RANK:28
+};
+
+// vis(i) = i번 관절이 '잘 보이는가?'(visible) 를 true/false로 알려주는 함수.
+//  (몸이 가려지거나 화면 밖이면 그 점은 안 믿어요. visibility>0.3 이면 충분히 보인다고 판단)
+function vis(i){ return landmarks && landmarks[i] && (landmarks[i].visibility===undefined || landmarks[i].visibility>0.3); }
+// lm(i) = i번 관절 점 자체(.x .y 좌표를 가진 객체)를 꺼내오기
+function lm(i){ return landmarks[i]; }
+
+// --- MediaPipe 인공지능 준비 ---
+const pose = new Pose({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`}); // 인공지능 만들기
+pose.setOptions({ modelComplexity:1, smoothLandmarks:true, enableSegmentation:false, // 설정: 적당한 정확도 + 부드럽게
+  minDetectionConfidence:0.5, minTrackingConfidence:0.5 });                            // 0.5 이상 확신할 때만 인정
+pose.onResults(onResults); // "관절을 다 찾으면 onResults 함수를 불러줘!" 라고 예약
+
+// onResults = MediaPipe가 한 장면을 분석할 때마다 자동으로 불리는 함수.
+//   res 안에 res.poseLandmarks(관절들)와 res.image(원본 영상)가 들어있음.
+function onResults(res){
+  landmarks = res.poseLandmarks || null; // 관절들을 landmarks 상자에 저장(없으면 null)
+  lastPoseTime = performance.now();      // 방금 인식한 시각 기록 (performance.now()=현재 시각ms)
+  poseReady = !!landmarks;               // 관절이 있으면 true (!! 는 '있다/없다'를 true/false로)
+  drawCam(res);                          // 웹캠 미리보기 그리기
+  if(landmarks) updateMotions();         // 관절이 있으면 → 동작 분석하기
+}
+
+// drawCam = 오른쪽 위 작은 화면에 '거울처럼 좌우 반전된 내 모습 + 뼈대'를 그리는 함수
+function drawCam(res){
+  cctx.save();                                  // 붓 상태 저장(나중에 원래대로 되돌리려고)
+  cctx.clearRect(0,0,camCv.width,camCv.height); // 작은 도화지를 깨끗이 지움
+  // 좌우 반전(거울 효과): 거울처럼 보여야 내 오른손이 화면 오른쪽에 보여서 자연스러움
+  cctx.translate(camCv.width,0); cctx.scale(-1,1); // 오른쪽으로 옮긴 뒤 x를 뒤집기
+  if(res.image) cctx.drawImage(res.image,0,0,camCv.width,camCv.height); // 웹캠 영상 그리기
+  if(res.poseLandmarks && showSkeleton && window.drawConnectors){       // 뼈대 그리기(켜져 있을 때)
+    drawConnectors(cctx, res.poseLandmarks, POSE_CONNECTIONS, {color:'#7CFF7C',lineWidth:2}); // 관절 잇는 초록 선
+    drawLandmarks(cctx, res.poseLandmarks, {color:'#FFE27A',lineWidth:1,radius:2});           // 관절 점(노랑)
+  }
+  cctx.restore(); // 저장해둔 붓 상태로 복구(반전 해제)
+}
+
+// =========================================================================
+//  (5) 동작(모션) 감지 — 관절 위치를 보고 "무슨 동작을 했나" 알아내기  ★게임의 핵심★
+// =========================================================================
+// MX = Motion(모션) 정보를 모아두는 큰 상자(객체).
+//  - 0~1 게이지 값(kick,eat...) : 동작을 '얼마나' 했나 (막대로 보여줌)
+//  - 내부 상태(eatOpen 등)       : 동작의 '진행 단계'를 기억(예: 팔을 벌린 상태인가?)
+//  - 이벤트 플래그(evKick 등)     : "방금 발차기 '딱' 했다!" 같은 1회성 신호
+//  - leanX                       : 몸이 좌우 어디로 기울었나(0=왼, 1=오) → 공룡 이동에 사용
+const MX = {
+  kick:0, eat:0, mate:0, turn:0, jump:0,                                  // 게이지(0~1)
+  eatOpen:false, mateUp:false, kickCool:0, turnState:false, jumpCool:0, bodyBase:null, // 내부 기억
+  evKick:false, evEat:false, evMate:false, evTurn:false, evJump:false,    // 1회성 발생 신호
+  leanX:0.5,        // 0.5 = 가운데
+  motionEnergy:0,   // 몸이 '얼마나 많이 움직였나'(알 깨기에 사용)
+  prev:null,        // 바로 직전 프레임의 관절 위치(움직인 양을 비교하려고 저장)
+};
+
+// mx(i) = i번 관절의 x좌표를 '거울 반전'해서 돌려줌(1 - x). 화면을 거울처럼 쓰기 때문.
+function mx(i){ return 1 - lm(i).x; }
+// ly(i) = i번 관절의 y좌표(위아래 위치). MediaPipe 좌표는 0~1 범위, y는 '작을수록 위쪽'!
+function ly(i){ return lm(i).y; }
+
+// updateMotions = 매 장면마다 불려서 5가지 동작을 모두 검사하는 함수
+function updateMotions(){
+  const now = performance.now(); // 지금 시각
+
+  // ---- ⓐ 전신 '움직임 에너지' 계산 (알 깨기에 사용) ----
+  // 지금 관절 위치와 '직전(prev)' 관절 위치의 차이를 더해서, 얼마나 움직였는지 측정.
+  if(MX.prev){
+    let e=0, c=0; // e=움직인 양 합계, c=센 개수
+    [L.NOSE,L.LWR,L.RWR,L.LANK,L.RANK,L.LSH,L.RSH].forEach(i=>{ // 코/양손/양발/양어깨를 검사
+      if(landmarks[i]&&MX.prev[i]){
+        // Math.hypot(가로차, 세로차) = 두 점 사이 직선거리(피타고라스). 많이 움직였을수록 큼.
+        e += Math.hypot(landmarks[i].x-MX.prev[i].x, landmarks[i].y-MX.prev[i].y); c++;
+      }
+    });
+    if(c) MX.motionEnergy = e/c; // 평균 움직임 = 합계 / 개수
+  }
+  // 다음 비교를 위해 '지금 위치'를 prev에 복사해 저장(.map = 배열 전체를 하나씩 변환)
+  MX.prev = landmarks.map(p=>({x:p.x,y:p.y}));
+
+  // ---- ⓑ 이동: 어깨 중심이 좌우 어디에 있나 → leanX(0~1) ----
+  if(vis(L.LSH)&&vis(L.RSH)){ // 양 어깨가 잘 보일 때만
+    const cx = (mx(L.LSH)+mx(L.RSH))/2; // 두 어깨 x의 평균 = 몸통 중심의 좌우 위치
+    // *0.7 + *0.3 = '예전 값 70% + 새 값 30%'으로 섞기 → 값이 덜덜 떨리지 않고 부드럽게 변함
+    MX.leanX = MX.leanX*0.7 + cx*0.3;
+  }
+
+  // ---- ⓒ 🦵 발차기: 발목이 무릎 높이 근처까지 '위로' 올라오면 인식 ----
+  let kickVal = 0; // 이번 장면의 발차기 정도(0~1)
+  if(vis(L.LHIP)&&vis(L.RHIP)){
+    const hipY = (ly(L.LHIP)+ly(L.RHIP))/2; // 엉덩이 높이(기준점)
+    // legraise = 한쪽 다리가 얼마나 올라왔는지 0~1로 계산하는 '작은 함수'
+    const legraise = (leg)=>{
+      const ank = leg==='L'?L.LANK:L.RANK, kne = leg==='L'?L.LKNE:L.RKNE; // 왼/오에 따라 발목·무릎 선택
+      if(!vis(ank)||!vis(kne)) return 0;        // 안 보이면 0
+      const range = ly(ank) - hipY;             // 발목이 엉덩이보다 얼마나 아래인지(서있으면 +0.35쯤)
+      const lifted = 1 - clamp(range/0.38, 0, 1); // 발을 올릴수록 range가 작아짐 → lifted가 1에 가까워짐
+      return lifted;
+    };
+    kickVal = Math.max(legraise('L'), legraise('R')); // 두 다리 중 더 많이 올린 쪽 사용
+  }
+  MX.kick = kickVal;                       // 게이지에 반영
+  if(MX.kickCool>0) MX.kickCool -= 16;     // '쿨타임'(연속 발동 방지)을 조금씩 줄임
+  if(kickVal>0.55 && MX.kickCool<=0){      // 0.55 넘게 올렸고 쿨타임이 끝났으면
+    MX.evKick = true; MX.kickCool = 600;   // "발차기 했다!" 신호 ON + 0.6초 쿨타임
+    flash('kickBar');                      // 게이지 반짝
+  }
+
+  // ---- ⓓ 🙆 먹기: 양팔을 수평으로 '쫙 벌렸다가' → '모으면' 한 입 ----
+  let spread = 0, horiz = false; // spread=두 손이 벌어진 정도, horiz=손이 어깨 높이(수평)인지
+  if(vis(L.LWR)&&vis(L.RWR)&&vis(L.LSH)&&vis(L.RSH)){
+    const shW = Math.abs(lm(L.LSH).x - lm(L.RSH).x) || 0.15; // 어깨 폭(사람마다 화면 크기가 달라 기준으로 씀)
+    spread = Math.abs(lm(L.LWR).x - lm(L.RWR).x) / (shW*3.2); // 손 사이 거리 ÷ (어깨폭*3.2) 로 정규화
+    spread = clamp(spread,0,1);                               // 0~1 범위로 자르기
+    const shY = (ly(L.LSH)+ly(L.RSH))/2;                      // 어깨 높이
+    // 두 손목이 어깨 높이 근처(위아래 0.18 이내)에 있어야 '수평으로 벌림'이라고 인정
+    horiz = Math.abs(ly(L.LWR)-shY)<0.18 && Math.abs(ly(L.RWR)-shY)<0.18;
+  }
+  MX.eat = spread;
+  if(spread>0.75 && horiz) MX.eatOpen = true;  // 충분히 벌렸으면 '벌린 상태'로 기억
+  if(MX.eatOpen && spread<0.35){               // 벌린 상태였다가 → 다시 모으면 = 한 번 베어물기!
+    MX.eatOpen = false; MX.evEat = true; flash('eatBar');
+  }
+
+  // ---- ⓔ 🙌 번식(만세): 손이 머리 위로 '올라갔다가' → '내려오면' 한 번 ----
+  let upVal = 0; // 팔을 얼마나 위로 올렸나(0=어깨, 1=머리 위)
+  if(vis(L.LWR)&&vis(L.RWR)&&vis(L.NOSE)&&vis(L.LSH)){
+    const noseY = ly(L.NOSE), shY=(ly(L.LSH)+ly(L.RSH))/2; // 코 높이, 어깨 높이
+    const wrY = (ly(L.LWR)+ly(L.RWR))/2;                   // 두 손목 평균 높이
+    // 어깨(0)부터 코 위쪽(1)까지를 0~1로 환산. (y는 작을수록 위라서 빼기로 계산)
+    upVal = clamp((shY - wrY) / (shY - (noseY-0.15)), 0, 1);
+  }
+  MX.mate = upVal;
+  if(upVal>0.8) MX.mateUp = true;        // 충분히 올렸으면 '올린 상태'로 기억
+  if(MX.mateUp && upVal<0.25){           // 올렸다가 → 내리면 = 만세 한 번!
+    MX.mateUp = false; MX.evMate = true; flash('mateBar');
+  }
+
+  // ---- ⓕ 🔄 회피(몸 회전): 옆으로 돌면 두 어깨 사이 가로폭이 '좁아짐' ----
+  let turnVal = 0;
+  if(vis(L.LSH)&&vis(L.RSH)){
+    const shW = Math.abs(lm(L.LSH).x - lm(L.RSH).x); // 어깨 가로폭(정면이면 넓고, 옆모습이면 좁음)
+    turnVal = clamp((0.26 - shW)/0.18, 0, 1);        // 0.26보다 좁아질수록 turn 값이 커짐
+  }
+  MX.turn = turnVal;
+  if(turnVal>0.7 && !MX.turnState){ MX.turnState=true; MX.evTurn=true; flash('turnBar'); } // 많이 돌면 회피 발동
+  if(turnVal<0.4) MX.turnState=false; // 다시 정면 보면 상태 풀기(또 돌 수 있게)
+
+  // ---- ⓖ ⬆️ 점프: 몸 전체(어깨)가 평소보다 '갑자기 위로' 솟으면 인식 ----
+  let jumpVal = 0;
+  if(vis(L.LSH)&&vis(L.RSH)){
+    const by = (ly(L.LSH)+ly(L.RSH))/2;   // 어깨 중심 높이(작을수록 위)
+    if(MX.bodyBase===null) MX.bodyBase = by; // 맨 처음엔 지금 높이를 '평소 높이'로 저장
+    // bodyBase(평소 서 있는 높이)는 천천히 따라가고(*0.94), 갑자기 뜬 건 비교로 빠르게 잡아냄
+    MX.bodyBase = MX.bodyBase*0.94 + by*0.06;
+    jumpVal = clamp((MX.bodyBase - by)/0.09, 0, 1); // 평소보다 위로 뜬 만큼 → 0~1
+  }
+  MX.jump = jumpVal;
+  if(MX.jumpCool>0) MX.jumpCool -= 16;
+  if(jumpVal>0.55 && MX.jumpCool<=0){ MX.evJump=true; MX.jumpCool=700; flash('jumpBar'); } // 충분히 솟으면 점프!
+
+  updateMeterUI(); // 계산한 게이지 값들을 화면 막대에 반영
+}
+
+// flash = 게이지 막대를 잠깐 하얗게 빛나게 했다가(180ms 뒤) 원래대로
+function flash(id){ const el=document.getElementById(id); el.classList.add('fired'); setTimeout(()=>el.classList.remove('fired'),180); }
+// setBar = 막대 하나의 색칠 너비(%)와 옆 숫자(%)를 바꾸기
+function setBar(id,pctId,v){ document.querySelector('#'+id+' > span').style.width=(v*100).toFixed(0)+'%';
+  document.getElementById(pctId).textContent=(v*100).toFixed(0)+'%'; }
+// updateMeterUI = 5개 막대를 한꺼번에 갱신
+function updateMeterUI(){
+  setBar('kickBar','kickPct',MX.kick);
+  setBar('eatBar','eatPct',MX.eat);
+  setBar('mateBar','matePct',MX.mate);
+  setBar('turnBar','turnPct',MX.turn);
+  setBar('jumpBar','jumpPct',MX.jump);
+}
+
+// --- 자주 쓰는 '도우미 수학 함수' 3가지 ---
+// clamp(값, 최소, 최대) = 값이 범위를 넘으면 잘라서 범위 안에 가두기. 예) clamp(120,0,100)=100
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+// lerp(a, b, t) = a와 b 사이를 t(0~1)만큼 섞기. t=0이면 a, t=1이면 b. (부드러운 이동에 사용)
+function lerp(a,b,t){ return a+(b-a)*t; }
+// rand(a, b) = a와 b 사이의 '랜덤(무작위) 실수' 하나. Math.random()=0~1 사이 랜덤.
+function rand(a,b){ return a+Math.random()*(b-a); }
+
+// =========================================================================
+//  (6) 게임 상태(단계)와 주인공/동물 정보
+// =========================================================================
+// STATE = 게임이 가질 수 있는 '단계' 이름표 모음. (문자열로 구분)
+const STATE = { TITLE:'title', EGG:'egg', HUNT:'hunt', GROWN:'grown', MATE:'mate', WIN:'win', GAMEOVER:'gameover' };
+const MAX_HITS = 15;      // 강한 공룡에게 이만큼 맞으면 죽음
+let state = STATE.TITLE;  // 지금 게임 단계(처음엔 타이틀). 이 값에 따라 매 장면 다르게 동작함.
+
+const GROW_TARGET = 8;    // 약한 동물 8마리를 먹으면 '다 자람'
+// 아래 변수들은 일단 이름만 만들어 두고(값은 비움), initGame()에서 채워 넣어요.
+let player, animals, floaters, crackLevel, grownTimer, mate, baby, hatchProgress;
+let eggTimer=0, hatchClick=false; // eggTimer=알 단계 시간, hatchClick=클릭/스페이스로 깨기 신호
+let groundY;                       // 땅의 높이를 알려주는 함수가 담길 상자
+
+// initGame = 게임을 처음 상태로 '초기화(리셋)'하는 함수. (시작/다시하기 때 부름)
+function initGame(){
+  groundY = ()=> H*0.82; // 땅의 y위치 = 화면 높이의 82% 지점(공룡이 이 선 위에 섬)
+  // player = 주인공 공룡의 모든 정보를 담은 객체
+  player = {
+    x: W*0.5, y:0, vx:0, dir:1, size:48, baseSize:48, // x,y=위치 / dir=바라보는 방향(1오른쪽,-1왼쪽) / size=크기
+    grown:0, hits:0, jumpZ:0, vz:0,                   // grown=먹은수 / hits=맞은수 / jumpZ=점프높이 / vz=점프속도
+    hurtFlash:0, avoidFlash:0, eatFlash:0, walkPhase:0, born:false // 각종 깜빡임 타이머 / walkPhase=걷기다리각도 / born=태어났나
+  };
+  animals = [];        // 화면의 동물들을 담을 빈 배열
+  floaters = [];       // '냠냠+1' 같이 잠깐 떴다 사라지는 글자들을 담을 배열
+  crackLevel = 0;      // 알 깨진 정도(0~1)
+  hatchProgress = 0;   // 알 깨기 진행도
+  eggTimer = 0; hatchClick = false;
+  grownTimer = 0;      // 성장 연출 시간
+  mate = null; baby = null; // 배우자/아기(아직 없음)
+  spawnTimer = 0;      // 다음 동물이 나올 때까지 시간
+}
+let spawnTimer = 0;
+
+// spawnAnimal = 동물 한 마리를 새로 만들어 화면에 등장시키는 함수
+function spawnAnimal(){
+  // 강한 공룡일 확률: 내가 많이 자랐으면(4 이상) 42%, 아니면 30%
+  const strong = Math.random() < (player.grown>=4?0.42:0.3);
+  const fromLeft = Math.random()<0.5; // 왼쪽에서 올지(true) 오른쪽에서 올지(false) 동전 던지기
+  const kinds = strong ? ['rex','raptor'] : ['lizard','frog','dodo','turtle']; // 종류 후보
+  const kind = kinds[(Math.random()*kinds.length)|0]; // 후보 중 무작위 하나 ( |0 = 소수점 버리기 )
+  // animals 배열에 새 동물(객체)을 push(맨 뒤에 추가)
+  animals.push({
+    strong, kind,
+    x: fromLeft? -60 : W+60,              // 화면 밖(왼쪽/오른쪽)에서 시작
+    y: 0,
+    vx: (fromLeft?1:-1)*rand(0.5,1.4)*(strong?0.7:1), // 이동 속도/방향(왼쪽출발이면 오른쪽으로 +)
+    size: strong? rand(60,80) : rand(26,40),          // 강한 공룡은 크게, 약한 동물은 작게
+    dead:false, eaten:false, wobble:rand(0,6.28), hp:strong?999:1, // dead=죽음 / eaten=먹힘 / wobble=다리흔들각
+    color: pick(strong?['#7a3b2e','#5b2f6e']:['#8fbf5a','#d8a44a','#6fb0d8','#caa86b']) // 무작위 색
+  });
+}
+// pick(배열) = 배열에서 무작위로 하나 골라주기
+function pick(a){ return a[(Math.random()*a.length)|0]; }
+
+// =========================================================================
+//  (7) 배경 그리기: 정글 + 시조새 + 카멜레온
+//   ※ 캔버스 좌표: 왼쪽 위가 (0,0). x는 오른쪽으로, y는 '아래로' 갈수록 커짐!
+// =========================================================================
+let bgT = 0;        // 배경 애니메이션용 시간(계속 늘어남)
+const archs = [];   // 하늘을 나는 시조새들의 정보 배열
+function initBg(){
+  archs.length=0; // 배열 비우기
+  // 시조새 3마리를 무작위 위치/크기/속도로 만들기
+  for(let i=0;i<3;i++) archs.push({x:rand(0,1),y:rand(0.1,0.4),s:rand(0.7,1.3),v:rand(0.0006,0.0014),flap:rand(0,6.28)});
+}
+// drawBackground = 배경 한 장을 통째로 그리는 함수 (매 프레임 호출)
+function drawBackground(dt){ // dt = 지난 프레임과의 시간 차이(ms)
+  bgT += dt; // 시간 흐르게
+  // --- 하늘: 위에서 아래로 색이 변하는 그라데이션 ---
+  const sky = gctx.createLinearGradient(0,0,0,H); // 세로 방향 색 변화 만들기
+  sky.addColorStop(0,'#bfe9b0'); sky.addColorStop(0.35,'#7fc56b');
+  sky.addColorStop(0.6,'#3f8f3f'); sky.addColorStop(1,'#1d5a22');
+  gctx.fillStyle=sky; gctx.fillRect(0,0,W,H); // 그 색으로 화면 전체를 칠하기(fillRect=네모 칠하기)
+
+  // --- 햇빛: 둥근 빛 번짐 ---
+  const sx=W*0.78, sy=H*0.16; // 해의 위치(오른쪽 위)
+  const sun = gctx.createRadialGradient(sx,sy,10,sx,sy,260); // 원형(가운데 밝고 밖으로 투명) 그라데이션
+  sun.addColorStop(0,'rgba(255,250,200,.8)'); sun.addColorStop(1,'rgba(255,250,200,0)');
+  gctx.fillStyle=sun; gctx.fillRect(0,0,W,H);
+
+  // --- 먼 산/언덕 2겹 (뒤쪽은 천천히, 앞쪽은 빠르게 움직여 입체감) ---
+  layerHills(H*0.55, '#2f6b34', 0.5, 120);
+  layerHills(H*0.62, '#27592c', 1.0, 90);
+
+  // --- 시조새들 날기 ---
+  archs.forEach(a=>{
+    a.x += a.v* (dt);              // 오른쪽으로 조금 이동
+    a.flap += dt*0.012;           // 날갯짓 각도 증가
+    if(a.x>1.15) a.x=-0.15;       // 화면 오른쪽 끝을 넘으면 왼쪽 밖으로 다시(빙글빙글)
+    drawArchaeopteryx(a.x*W, a.y*H, a.s, a.flap); // 실제 그리기(0~1 비율을 픽셀로 변환)
+  });
+
+  // --- 왼쪽 나뭇가지의 카멜레온 ---
+  drawChameleon(W*0.08, H*0.5, bgT);
+
+  // --- 땅(잔디) ---
+  const gy=groundY(); // 땅의 y위치
+  const gnd = gctx.createLinearGradient(0,gy,0,H);
+  gnd.addColorStop(0,'#5a8a3a'); gnd.addColorStop(1,'#34541f');
+  gctx.fillStyle=gnd; gctx.fillRect(0,gy,W,H-gy); // 땅 부분만 칠하기
+  // 풀잎: 일정 간격으로 작은 선을 그어 풀처럼 보이게
+  gctx.strokeStyle='rgba(40,90,30,.6)'; gctx.lineWidth=2;
+  for(let x=0;x<W;x+=14){
+    const h=8+Math.sin(x*0.3+bgT*0.002)*3; // 풀 높이를 살짝 흔들리게(sin=물결)
+    gctx.beginPath(); gctx.moveTo(x,gy); gctx.lineTo(x+3,gy-h); gctx.stroke();
+  }
+  // 화면 가장자리 잎사귀 장식
+  drawFoliageFrame();
+}
+// layerHills = 출렁이는 언덕 실루엣 한 겹 그리기 (sin 곡선으로 산 능선을 만듦)
+function layerHills(baseY,color,speed,amp){
+  gctx.fillStyle=color;
+  gctx.beginPath(); gctx.moveTo(0,H); // 왼쪽 아래에서 시작
+  const off=(bgT*0.01*speed)% (Math.PI*2); // 시간에 따라 능선이 옆으로 흐르게
+  for(let x=0;x<=W;x+=20){ // 가로로 20픽셀씩 가며 산 높이를 계산해 선 잇기
+    const y=baseY - Math.sin(x*0.008+off)*amp*0.3 - Math.sin(x*0.003-off)*amp*0.5;
+    gctx.lineTo(x,y);
+  }
+  gctx.lineTo(W,H); gctx.closePath(); gctx.fill(); // 오른쪽 아래로 닫고 색칠
+}
+// drawFoliageFrame = 화면 위쪽 양 모서리에 잎사귀(타원)들을 그려 정글 느낌
+function drawFoliageFrame(){
+  gctx.save();
+  gctx.fillStyle='rgba(20,70,25,.85)';
+  // leaf = 잎 하나(회전한 타원) 그리는 작은 함수
+  function leaf(cx,cy,r,rot){
+    gctx.save(); gctx.translate(cx,cy); gctx.rotate(rot); // 위치로 이동 + 회전
+    gctx.beginPath(); gctx.ellipse(0,0,r,r*0.45,0,0,6.28); gctx.fill(); gctx.restore();
+  }
+  for(let i=0;i<5;i++){ leaf(20+i*30, 10, 60, 0.8+i*0.2); leaf(W-20-i*30, 10, 60, 2.3-i*0.2); } // 양쪽 5개씩
+  gctx.restore();
+}
+// drawArchaeopteryx = 시조새 한 마리 그리기 (몸+날개+머리+꼬리)
+function drawArchaeopteryx(x,y,s,flap){
+  gctx.save(); gctx.translate(x,y); gctx.scale(s,s); // 위치 이동 + 크기 배율(s)
+  const wing=Math.sin(flap)*0.5; // 날갯짓: sin으로 위아래 펄럭
+  gctx.fillStyle='#3a2a1a'; gctx.strokeStyle='#241a10'; gctx.lineWidth=1;
+  gctx.beginPath(); gctx.ellipse(0,0,10,4,0,0,6.28); gctx.fill(); // 몸통(타원)
+  // 양쪽 날개(곡선으로 그린 삼각형 모양)
+  gctx.beginPath(); gctx.moveTo(0,0);
+  gctx.quadraticCurveTo(-14,-10+wing*18,-26,-4+wing*10); gctx.quadraticCurveTo(-14,2,0,0); gctx.fill();
+  gctx.beginPath(); gctx.moveTo(0,0);
+  gctx.quadraticCurveTo(14,-10+wing*18,26,-4+wing*10); gctx.quadraticCurveTo(14,2,0,0); gctx.fill();
+  gctx.beginPath(); gctx.moveTo(10,-1); gctx.lineTo(16,-3); gctx.lineTo(11,2); gctx.fill(); // 머리
+  gctx.beginPath(); gctx.moveTo(-10,0); gctx.lineTo(-20,1); gctx.lineTo(-10,3); gctx.fill(); // 꼬리
+  gctx.restore();
+}
+// drawChameleon = 카멜레온 그리기. 시간(t)에 따라 색이 변함(보호색!)
+function drawChameleon(x,y,t){
+  gctx.save(); gctx.translate(x,y);
+  gctx.strokeStyle='#3b2a18'; gctx.lineWidth=8; gctx.beginPath();
+  gctx.moveTo(-40,40); gctx.lineTo(60,10); gctx.stroke(); // 앉아있는 나뭇가지
+  // hue = 색상(0~360). sin으로 천천히 변하게 → 초록~노랑 사이를 오감
+  const hue=(Math.sin(t*0.0004)*0.5+0.5)*120+60;
+  gctx.fillStyle=`hsl(${hue},60%,45%)`; // hsl(색상,채도,명도) 방식 색
+  gctx.beginPath(); gctx.ellipse(0,0,26,12,-0.2,0,6.28); gctx.fill(); // 몸통
+  gctx.strokeStyle=`hsl(${hue},60%,40%)`; gctx.lineWidth=5; gctx.beginPath();
+  gctx.arc(-24,2,8,0,4.5); gctx.stroke(); // 돌돌 말린 꼬리
+  gctx.beginPath(); gctx.ellipse(22,-3,9,8,0,0,6.28); gctx.fill(); // 머리
+  gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(24,-4,3.5,0,6.28); gctx.fill(); // 눈 흰자
+  gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(24+Math.sin(t*0.002)*1.5,-4,1.6,0,6.28); gctx.fill(); // 눈동자(굴러감)
+  gctx.strokeStyle=`hsl(${hue},50%,35%)`; gctx.lineWidth=4;
+  gctx.beginPath(); gctx.moveTo(-6,10); gctx.lineTo(-10,24); gctx.moveTo(10,9); gctx.lineTo(14,24); gctx.stroke(); // 다리
+  gctx.restore();
+}
+
+// =========================================================================
+//  (8) 공룡/동물/알 그리기
+//   ※ 공통 기법: translate(위치로 이동) → scale(좌우뒤집기) → 도형 여러 개로 캐릭터 완성
+// =========================================================================
+// drawPlayerDino = 주인공(또는 배우자/아기) 공룡 그리기
+//   x,y=그릴 위치, size=크기, dir=방향(1/-1), phase=걷는 다리 각도, opts=추가옵션(색,빛)
+function drawPlayerDino(x,y,size,dir,phase,opts={}){
+  gctx.save(); gctx.translate(x,y); gctx.scale(dir,1); // 위치로 가서, dir=-1이면 좌우반전
+  const c = opts.color||'#e0683c';   // 몸 색(기본 주황). || = '없으면 기본값'
+  const dark = opts.dark||'#a8431f'; // 어두운 색(다리/꼬리)
+  if(opts.flash){ gctx.shadowColor=opts.flash; gctx.shadowBlur=25; } // 다치거나 먹을 때 빛나는 효과
+  const leg = Math.sin(phase)*size*0.18; // 다리를 앞뒤로 흔드는 양(걷는 애니메이션)
+  // 꼬리(곡선 도형)
+  gctx.fillStyle=dark;
+  gctx.beginPath(); gctx.moveTo(-size*0.4,-size*0.2);
+  gctx.quadraticCurveTo(-size*1.3,-size*0.1+Math.sin(phase*1.3)*6,-size*1.5,size*0.1);
+  gctx.quadraticCurveTo(-size*1.1,size*0.05,-size*0.4,size*0.15); gctx.fill();
+  gctx.fillStyle=dark; rrect(-size*0.25,size*0.1, size*0.22,size*0.5+leg, 6); // 뒷다리(둥근 네모)
+  gctx.fillStyle=c;
+  gctx.beginPath(); gctx.ellipse(0,-size*0.05,size*0.7,size*0.55,0,0,6.28); gctx.fill(); // 몸통(타원)
+  gctx.fillStyle=dark; rrect(size*0.25,size*0.0, size*0.15,size*0.4-leg, 5); // 앞다리
+  // 목 + 머리
+  gctx.fillStyle=c;
+  gctx.beginPath(); gctx.moveTo(size*0.3,-size*0.3);
+  gctx.quadraticCurveTo(size*0.9,-size*0.7,size*1.1,-size*0.55);
+  gctx.lineTo(size*1.15,-size*0.2);
+  gctx.quadraticCurveTo(size*0.8,-size*0.15,size*0.45,0.0); gctx.closePath(); gctx.fill();
+  // 이빨(작은 삼각형 4개) → 육식공룡 느낌
+  gctx.fillStyle='#fff';
+  for(let i=0;i<4;i++){ gctx.beginPath(); gctx.moveTo(size*0.95+i*0.05*size,-size*0.28);
+    gctx.lineTo(size*0.98+i*0.05*size,-size*0.2); gctx.lineTo(size*1.02+i*0.05*size,-size*0.28); gctx.fill(); }
+  // 등 가시(삼각형 5개)
+  gctx.fillStyle=dark;
+  for(let i=-2;i<=2;i++){ gctx.beginPath();
+    gctx.moveTo(i*size*0.18, -size*0.55); gctx.lineTo(i*size*0.18+6,-size*0.75); gctx.lineTo(i*size*0.18+12,-size*0.55); gctx.fill(); }
+  // 눈(흰자 + 검은자)
+  gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(size*0.95,-size*0.45,size*0.09,0,6.28); gctx.fill();
+  gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(size*0.97,-size*0.45,size*0.045,0,6.28); gctx.fill();
+  gctx.restore(); // 이동/반전 효과 원래대로
+}
+
+// drawAnimal = 동물 한 마리(강한 공룡 또는 약한 동물) 그리기
+function drawAnimal(a){
+  const y = groundY() - a.size*0.5; // 땅 위에 발이 닿도록 y 계산
+  gctx.save(); gctx.translate(a.x,y);
+  if(a.dead){ gctx.rotate(Math.PI*0.92); gctx.globalAlpha=0.85; } // 죽었으면 옆으로 쓰러뜨리고 반투명
+  const dir = a.vx>=0?1:-1; gctx.scale(dir,1); // 가는 방향 보게 좌우반전
+  const s=a.size;
+  if(a.strong){
+    // === 강한 공룡(큰 포식자) ===
+    gctx.fillStyle=a.color;
+    gctx.beginPath(); gctx.ellipse(0,-s*0.1,s*0.6,s*0.5,0,0,6.28); gctx.fill(); // 몸통
+    gctx.beginPath(); gctx.moveTo(s*0.3,-s*0.4); // 큰 머리
+    gctx.quadraticCurveTo(s*1.0,-s*0.7,s*1.25,-s*0.3); gctx.lineTo(s*1.2,0); gctx.quadraticCurveTo(s*0.7,-s*0.05,s*0.4,0); gctx.fill();
+    gctx.fillStyle='#fff'; // 날카로운 이빨 5개
+    for(let i=0;i<5;i++){gctx.beginPath();gctx.moveTo(s*0.85+i*0.07*s,-s*0.05);gctx.lineTo(s*0.88+i*0.07*s,s*0.08);gctx.lineTo(s*0.92+i*0.07*s,-s*0.05);gctx.fill();}
+    gctx.fillStyle=a.color; // 꼬리 + 다리
+    gctx.beginPath(); gctx.moveTo(-s*0.4,-s*0.15); gctx.quadraticCurveTo(-s*1.3,-s*0.2,-s*1.4,s*0.1); gctx.quadraticCurveTo(-s*0.9,s*0.05,-s*0.4,s*0.2); gctx.fill();
+    rrect(-s*0.2,s*0.2,s*0.25,s*0.5,5); rrect(s*0.2,s*0.15,s*0.18,s*0.45,5);
+    gctx.fillStyle='#ff3b3b'; gctx.beginPath(); gctx.arc(s*0.95,-s*0.4,s*0.1,0,6.28); gctx.fill(); // 빨간 눈(무서움)
+    if(!a.dead){ gctx.fillStyle='#ff0'; gctx.font='bold 22px sans-serif'; gctx.scale(dir,1);
+      gctx.fillText('⚠', dir>0? -s*0.1: -s*0.1, -s*0.9); } // 머리 위 위험 표시 ⚠
+  } else {
+    // === 약한 동물 ===
+    gctx.fillStyle=a.color;
+    gctx.beginPath(); gctx.ellipse(0,0,s*0.5,s*0.35,0,0,6.28); gctx.fill(); // 몸통
+    gctx.beginPath(); gctx.ellipse(s*0.45,-s*0.1,s*0.22,s*0.2,0,0,6.28); gctx.fill(); // 머리
+    gctx.strokeStyle=a.color; gctx.lineWidth=Math.max(2,s*0.08);
+    const lp=Math.sin(a.wobble)*s*0.1; // 다리 종종걸음
+    gctx.beginPath(); gctx.moveTo(-s*0.2,s*0.3); gctx.lineTo(-s*0.2,s*0.5+lp);
+    gctx.moveTo(s*0.2,s*0.3); gctx.lineTo(s*0.2,s*0.5-lp); gctx.stroke();
+    gctx.fillStyle='#fff'; gctx.beginPath(); gctx.arc(s*0.5,-s*0.12,s*0.07,0,6.28); gctx.fill(); // 눈
+    gctx.fillStyle='#000'; gctx.beginPath(); gctx.arc(s*0.52,-s*0.12,s*0.035,0,6.28); gctx.fill();
+    if(a.dead){ gctx.strokeStyle='#000'; gctx.lineWidth=2; // 죽으면 눈을 X 로
+      gctx.beginPath(); gctx.moveTo(s*0.46,-s*0.16); gctx.lineTo(s*0.54,-s*0.08);
+      gctx.moveTo(s*0.54,-s*0.16); gctx.lineTo(s*0.46,-s*0.08); gctx.stroke(); }
+  }
+  gctx.restore();
+}
+
+// rrect = '둥근 모서리 네모(rounded rect)'를 칠하는 도우미. (다리 등에 사용)
+function rrect(x,y,w,h,r){ gctx.beginPath();
+  gctx.moveTo(x+r,y); gctx.arcTo(x+w,y,x+w,y+h,r); gctx.arcTo(x+w,y+h,x,y+h,r);
+  gctx.arcTo(x,y+h,x,y,r); gctx.arcTo(x,y,x+w,y,r); gctx.closePath(); gctx.fill(); }
+
+// drawEgg = 알 그리기. crack(0~1)이 커질수록 더 흔들리고 균열(금)이 늘어남
+function drawEgg(x,y,crack){
+  gctx.save(); gctx.translate(x,y);
+  const wob=Math.sin(performance.now()*0.008)*crack*4; // 흔들림(부화 직전일수록 크게)
+  gctx.rotate(wob*0.01);
+  gctx.fillStyle='#f3ead0';
+  gctx.beginPath(); gctx.ellipse(0,0,46,60,0,0,6.28); gctx.fill(); // 알 몸체(세로 타원)
+  gctx.fillStyle='rgba(150,120,70,.5)'; // 점박이 무늬
+  [[ -15,-20,6],[12,-5,8],[-8,25,5],[18,28,6],[0,-35,5]].forEach(p=>{gctx.beginPath();gctx.arc(p[0],p[1],p[2],0,6.28);gctx.fill();});
+  if(crack>0){ // 금(균열) 그리기 — 지그재그 선
+    gctx.strokeStyle='#5a4a2a'; gctx.lineWidth=2;
+    const n=Math.floor(crack*6); // 깨질수록 선이 길어짐
+    gctx.beginPath();
+    let px=-40,py=-10; gctx.moveTo(px,py);
+    for(let i=0;i<n;i++){ px+=12; py+= (i%2? -10:10)*crack; gctx.lineTo(px,py); } // 위아래 번갈아 지그재그
+    gctx.stroke();
+  }
+  gctx.restore();
+}
+
+// =========================================================================
+//  (9) 게임 루프 (Game Loop) — ★게임의 심장★
+//   1초에 수십 번 자기 자신을 반복 호출하며: [지우기→배경→업데이트(계산)→렌더(그리기)]
+//   requestAnimationFrame(loop) = "다음 화면 새로고침 때 loop를 또 불러줘" (보통 1초에 60번)
+// =========================================================================
+let lastTime = performance.now(); // 직전 프레임 시각
+let lastError = '';               // 마지막 오류 메시지(있다면)
+function loop(){
+  const now=performance.now();
+  const dt = Math.min(50, now-lastTime); lastTime=now; // dt=이번 프레임 걸린 시간(너무 크면 50으로 제한)
+  try { // try/catch = '혹시 오류가 나도 게임 전체가 멈추지 않게' 감싸는 안전장치
+    gctx.clearRect(0,0,W,H);   // 도화지 전체 지우기(이전 그림 삭제)
+    drawBackground(dt);        // 배경 새로 그리기
+
+    if(state===STATE.TITLE){
+      // 타이틀 화면에선 배경만 보여주고 게임 로직은 안 돌림
+    } else {
+      update(dt);  // ① 계산: 위치/충돌/점수 등 '상태'를 바꿈
+      render(dt);  // ② 그리기: 바뀐 상태대로 화면에 그림
+    }
+    // 1.5초 넘게 몸 인식이 끊기면 안내, 아니면 진행중 표시
+    if(running && now-lastPoseTime>1500 && state!==STATE.TITLE){
+      statusEl.textContent='⚠ 전신이 화면에 보이도록 물러서 주세요 ('+state+')';
+    } else if(running){
+      statusEl.textContent='✅ 진행 중 — 상태: '+state;
+    }
+  } catch(err){ // 오류가 나면 → 화면 아래에 빨간 띠로 오류 내용 보여주기(조용히 멈추지 않게)
+    lastError = err.message;
+    console.error('[GAME LOOP ERROR]', err); // 개발자 콘솔(F12)에도 출력
+    gctx.save();
+    gctx.fillStyle='rgba(120,0,0,.85)'; gctx.fillRect(0,H-70,W,70);
+    gctx.fillStyle='#fff'; gctx.font='bold 16px monospace';
+    gctx.fillText('⚠ 오류: '+err.message, 16, H-40);
+    gctx.font='13px monospace';
+    gctx.fillText((err.stack||'').split('\n')[1]||'', 16, H-18);
+    gctx.restore();
+  }
+  requestAnimationFrame(loop);   // 무슨 일이 있어도 '다음 프레임'을 예약 → 끊김 없이 계속 반복
+}
+
+let running=false;                    // 게임이 실제로 시작됐는지
+let keyLeft=false,keyRight=false,keyUp=false; // 키보드 화살표가 눌려있는지(보조 조작)
+
+// update = '계산 담당' 함수. 상태(state)에 따라 다른 일을 함. (그림은 안 그림!)
+function update(dt){
+  // 이번 프레임에 '방금 일어난 동작 신호'를 ev에 복사하고, 원본은 다시 false로 끄기(한 번만 처리)
+  const ev = { kick:MX.evKick, eat:MX.evEat, mate:MX.evMate, turn:MX.evTurn, jump:MX.evJump };
+  MX.evKick=MX.evEat=MX.evMate=MX.evTurn=MX.evJump=false;
+
+  // -------- 단계: 알(EGG) --------
+  if(state===STATE.EGG){
+    eggTimer += dt;
+    // 알 깨기 진행 = 몸 움직임(motionEnergy) + 키보드 + 시간(조금씩 자동)
+    const move = MX.motionEnergy*8 + (keyLeft||keyRight?0.006:0);
+    hatchProgress += move + dt*0.00012; // 가만히 있어도 약 5초면 저절로 깨짐
+    if(hatchClick){ hatchProgress = 1; hatchClick=false; } // 클릭/스페이스 하면 즉시 100%
+    crackLevel = clamp(hatchProgress,0,1);
+    tip('🥚 몸을 움직여(또는 화면 클릭/스페이스) 알을 깨고 태어나세요!  '+Math.floor(crackLevel*100)+'%');
+    if(crackLevel>=1){ // 다 깨지면 → 사냥 단계로!
+      state=STATE.HUNT; player.born=true; player.y=groundY()-player.size*0.5; SFX.hatch();
+      floaters.push({x:player.x,y:groundY()-80,txt:'태어났다! 🦖',t:0,col:'#ffe27a'}); // 떠오르는 글자
+    }
+    return; // 알 단계에선 아래(이동 등)는 실행 안 하고 끝냄
+  }
+
+  // -------- 공통: 주인공 이동 (몸을 좌우로 기울이면 그쪽으로 걸어감) --------
+  const targetX = lerp(W*0.12, W*0.88, MX.leanX); // leanX(0~1)를 실제 화면 x로 변환(목표 위치)
+  let mv = (targetX - player.x)*0.06;             // 목표까지 거리의 6%만큼 부드럽게 다가감
+  if(keyLeft) mv -= 4; if(keyRight) mv += 4;      // 키보드 보조
+  player.x += mv;
+  player.x = clamp(player.x, W*0.06, W*0.94);      // 화면 밖으로 못 나가게 가두기
+  if(Math.abs(mv)>0.4){ player.dir = mv>0?1:-1; player.walkPhase += Math.abs(mv)*0.05; } // 방향/걷기각 갱신
+  player.size = player.baseSize + player.grown*4;  // 많이 먹을수록 몸집이 커짐
+
+  // -------- 공통: ⬆️ 점프 '물리(중력)' 계산 --------
+  const f = dt/16; // f = 시간 보정값(컴퓨터마다 속도 달라도 비슷하게)
+  if((ev.jump || keyUp) && player.jumpZ<=0 && state!==STATE.WIN){ // 땅에 있을 때만 점프 시작
+    player.vz = 15; SFX.kick();                    // vz=위로 솟는 속도(처음 15)
+    floaters.push({x:player.x,y:groundY()-player.size,txt:'점프!',t:0,col:'#ffd24d'});
+  }
+  keyUp=false; // 키보드 점프는 '한 번만'(누르고 있어도 연속 점프 안 되게)
+  if(player.jumpZ>0 || player.vz>0){ // 공중에 떠 있는 동안
+    player.jumpZ += player.vz*f;     // 높이 = 높이 + 속도
+    player.vz   -= 0.85*f;           // 속도는 '중력'으로 계속 줄어듦 → 결국 떨어짐
+    if(player.jumpZ<=0){ player.jumpZ=0; player.vz=0; } // 땅에 닿으면 멈춤
+  }
+  const airborne = player.jumpZ>10;  // airborne=공중에 떠 있나? (떠 있으면 강한 공룡에 안 맞음!)
+  player.y = groundY()-player.size*0.5 - player.jumpZ; // 점프 높이만큼 위로 올려 그릴 y
+
+  // 각종 '깜빡임 타이머'를 시간만큼 줄이기(0이 되면 효과 끝)
+  if(player.hurtFlash>0) player.hurtFlash-=dt;
+  if(player.avoidFlash>0) player.avoidFlash-=dt;
+  if(player.eatFlash>0) player.eatFlash-=dt;
+
+  // -------- 단계: 사냥(HUNT) --------
+  if(state===STATE.HUNT){
+    spawnTimer-=dt;
+    const maxAnimals = 5; // 화면에 동물 최대 5마리
+    if(spawnTimer<=0 && animals.length<maxAnimals){ spawnAnimal(); spawnTimer=rand(1200,2600); } // 가끔 새 동물 등장
+
+    // 동물들 움직이기
+    animals.forEach(a=>{
+      a.wobble += dt*0.01; // 다리 흔들
+      if(a.dead){ a.vx*=0.9; return; } // 죽은 동물은 점점 멈춤
+      if(a.strong){
+        const d=player.x-a.x; a.x += Math.sign(d)*Math.min(Math.abs(d),0.6); // 강한 공룡은 나를 천천히 쫓아옴
+        a.x += a.vx*0.3;
+      } else {
+        a.x += a.vx*1.4; // 약한 동물은 제 갈 길 가다가
+        if(Math.abs(a.x-player.x)<120) a.x += Math.sign(a.x-player.x)*1.2; // 내가 가까우면 도망
+      }
+    });
+
+    // 내 근처(reach 거리 안)에 있는 대상 찾기: 약한동물 / 시체(먹을것) / 강한공룡
+    const reach = player.size*1.3 + 40;
+    let nearWeak=null, nearCarcass=null, nearStrong=null, dmin=1e9;
+    animals.forEach(a=>{
+      const d=Math.abs(a.x-player.x); // 나와의 가로 거리
+      if(d<reach){
+        if(a.strong && !a.dead){ if(d<dmin){dmin=d;} nearStrong = (!nearStrong||d<Math.abs(nearStrong.x-player.x))?a:nearStrong; }
+        else if(!a.strong && a.dead && !a.eaten){ nearCarcass = (!nearCarcass||d<Math.abs(nearCarcass.x-player.x))?a:nearCarcass; } // 죽었지만 안 먹은 것
+        else if(!a.strong && !a.dead){ nearWeak = (!nearWeak||d<Math.abs(nearWeak.x-player.x))?a:nearWeak; } // 살아있는 약한 동물
+      }
+    });
+
+    // 🦵 발차기 신호가 왔다면
+    if(ev.kick){
+      if(nearWeak){ nearWeak.dead=true; nearWeak.vx*=0.3; SFX.kick(); // 약한 동물 사냥 성공!
+        floaters.push({x:nearWeak.x,y:groundY()-60,txt:'잡았다!',t:0,col:'#ffd24d'}); player.dir=nearWeak.x>player.x?1:-1; }
+      else if(nearStrong){ SFX.hit(); // 강한 공룡엔 발차기 안 통함
+        floaters.push({x:player.x,y:groundY()-90,txt:'강적엔 안통해!',t:0,col:'#ff6b6b'}); }
+      else { SFX.kick(); } // 허공에 발차기
+    }
+    // 🙆 먹기 신호가 왔다면
+    if(ev.eat){
+      if(nearCarcass){ nearCarcass.eaten=true; player.grown++; player.eatFlash=400; SFX.eat(); // 먹고 성장+1
+        floaters.push({x:player.x,y:groundY()-90,txt:'냠냠 +1 ('+player.grown+'/'+GROW_TARGET+')',t:0,col:'#7be0ff'});
+        setTimeout(()=>{ animals=animals.filter(a=>a!==nearCarcass); }, 250); // 0.25초 뒤 그 시체를 목록에서 제거
+        if(player.grown>=GROW_TARGET){ state=STATE.GROWN; grownTimer=0; SFX.grow(); } // 8마리 채우면 성장 단계로
+      }
+    }
+    // 🔄 회피(회전) 신호 + 근처에 강한 공룡이 있으면
+    if(ev.turn && nearStrong){
+      const away = nearStrong.x>player.x ? -1:1; // 공룡 반대 방향
+      player.x += away*120; player.dir=away; player.avoidFlash=500; SFX.kick(); // 반대편으로 휙 이동
+      nearStrong.x -= away*60;
+      floaters.push({x:player.x,y:groundY()-90,txt:'휙! 피했다',t:0,col:'#b8ff8a'});
+    }
+
+    // 강한 공룡과 '충돌' 검사
+    animals.forEach(a=>{
+      // 강한 공룡이 살아있고 + 나와 겹칠 만큼 가까우면
+      if(a.strong && !a.dead && Math.abs(a.x-player.x)<player.size*0.7+a.size*0.5){
+        if(!airborne && player.avoidFlash<=0 && player.hurtFlash<=0){ // 공중이 아니고, 방금 안 맞았으면
+          player.hits++; player.hurtFlash=600; SFX.hurt();           // 맞은 횟수+1, 잠깐 무적+깜빡
+          floaters.push({x:player.x,y:groundY()-90,txt:'물렸다! ('+player.hits+'/'+MAX_HITS+')',t:0,col:'#ff5e5e'});
+          player.x += Math.sign(player.x-a.x)*100; player.x=clamp(player.x,W*0.06,W*0.94); // 뒤로 튕김(넉백)
+          if(player.hits>=MAX_HITS){ // 💀 15번 다 맞으면 게임오버
+            state=STATE.GAMEOVER; SFX.hurt();
+            floaters.push({x:player.x,y:groundY()-120,txt:'쓰러졌다…',t:0,col:'#ff3b3b'});
+          }
+        }
+      } else if(a.strong && !a.dead && airborne && Math.abs(a.x-player.x)<player.size*0.9+a.size*0.6){
+        // 공중(점프) 상태로 강한 공룡 위를 지나는 중 → 안 맞고 뛰어넘기!
+        if(!a._leaped){ a._leaped=true; floaters.push({x:player.x,y:groundY()-player.size-player.jumpZ-10,txt:'훌쩍! 뛰어넘음',t:0,col:'#fff0a8'}); }
+      }
+      if(a.strong && Math.abs(a.x-player.x)>player.size*1.2+a.size) a._leaped=false; // 멀어지면 다시 뛰어넘기 가능
+    });
+
+    animals = animals.filter(a=> a.x>-120 && a.x<W+120 ); // 화면 밖으로 나간 동물 목록에서 제거
+
+    // 상황에 맞는 안내 문구 보여주기
+    if(nearStrong && player.jumpZ<=0) tip('🔄 회전 또는 ⬆️ 점프로 강한 공룡을 피하세요!');
+    else if(nearStrong) tip('🔄 위험! 몸을 회전해서 피하세요');
+    else if(nearCarcass) tip('🙆 양팔 벌렸다 모으기로 먹어요!');
+    else if(nearWeak) tip('🦵 발차기로 공격!');
+    else tip('🦖 몸을 기울여 사냥감을 찾아 걸어다니세요  ('+player.grown+'/'+GROW_TARGET+')');
+  }
+
+  // -------- 단계: 성장 연출(GROWN) — 잠깐 보여주고 짝짓기 단계로 --------
+  if(state===STATE.GROWN){
+    grownTimer+=dt;
+    tip('🎉 8마리를 먹고 다 자랐다! 배우자를 찾아 나서자…');
+    animals.forEach(a=> a.x += a.vx*1.5 ); // 주변 동물들 흩어짐
+    if(grownTimer>2200){ // 2.2초 뒤
+      state=STATE.MATE;
+      animals=[];
+      // 배우자를 나와 반대쪽에 등장시킴
+      mate = { x: player.x<W*0.5? W*0.85: W*0.15, y:0, reps:0, dir: player.x<W*0.5?-1:1, hearts:[] };
+    }
+  }
+
+  // -------- 단계: 짝짓기(MATE) --------
+  if(state===STATE.MATE){
+    mate.y=groundY()-player.size*0.5;
+    const near = Math.abs(mate.x-player.x) < player.size*1.6+40; // 배우자와 충분히 가까운가
+    if(!near) mate.x += Math.sign(player.x-mate.x)*0.6; // 멀면 배우자도 조금 다가옴
+    if(ev.mate){ // 🙌 만세 신호가 오면
+      if(near){ mate.reps++; SFX.mate(); player.dir = mate.x>player.x?1:-1; // 꼬리 부딪힘 1회
+        mate.hearts.push({x:(player.x+mate.x)/2,y:groundY()-100,t:0}); // 하트 띄우기
+        floaters.push({x:(player.x+mate.x)/2,y:groundY()-70,txt:'꼬리 탁! ('+mate.reps+'/3)',t:0,col:'#ff9ad6'});
+        if(mate.reps>=3){ // 3번 하면 아기 탄생!
+          state=STATE.WIN; SFX.baby();
+          baby={x:(player.x+mate.x)/2,y:groundY()-20,t:0};
+        }
+      } else { floaters.push({x:player.x,y:groundY()-90,txt:'배우자에게 더 다가가요',t:0,col:'#ffd24d'}); }
+    }
+    mate.hearts.forEach(h=> h.t+=dt);            // 하트 시간 증가
+    mate.hearts = mate.hearts.filter(h=>h.t<1200); // 1.2초 지난 하트는 제거
+    if(near) tip('🙌 만세 올렸다 내리기 반복! 꼬리를 부딪혀요 ('+mate.reps+'/3)');
+    else tip('💕 배우자에게 다가가세요 (몸 기울이기)');
+  }
+
+  // -------- 단계: 승리(WIN) --------
+  if(state===STATE.WIN){
+    baby.t+=dt; // 아기 애니메이션 시간
+    tip('🎉 아기 공룡이 태어났어요! [R] 다시 시작');
+  }
+
+  // -------- 단계: 게임오버(GAMEOVER) --------
+  if(state===STATE.GAMEOVER){
+    tip('💀 강한 공룡에게 '+MAX_HITS+'번 당했습니다… [R] 다시 시작');
+  }
+
+  // 떠다니는 글자(floaters)들의 시간 증가 + 오래된 건 제거
+  floaters.forEach(f=> f.t+=dt );
+  floaters = floaters.filter(f=>f.t<1400);
+}
+
+// render = '그리기 담당' 함수. update가 바꿔놓은 상태를 보고 화면에 그림만 그림.
+function render(dt){
+  // 동물들 그리기(사냥/성장/게임오버 단계에서)
+  if(state===STATE.HUNT || state===STATE.GROWN || state===STATE.GAMEOVER){ animals.forEach(drawAnimal); }
+
+  // 알 그리기(알 단계)
+  if(state===STATE.EGG){ drawEgg(player.x, groundY()-50, crackLevel); }
+
+  // 배우자 + 하트 그리기(짝짓기/승리 단계)
+  if(state===STATE.MATE || state===STATE.WIN){
+    if(mate){
+      drawPlayerDino(mate.x, groundY()-player.size*0.5, player.size, mate.dir, performance.now()*0.005,
+        {color:'#d86fb0', dark:'#a8437f'}); // 배우자는 분홍색
+      mate.hearts.forEach(h=>{ gctx.save(); gctx.globalAlpha=1-h.t/1200; gctx.font='28px sans-serif';
+        gctx.fillText('💗', h.x-14, h.y - h.t*0.03); gctx.restore(); }); // 위로 떠오르며 사라지는 하트
+    }
+  }
+
+  // 주인공 공룡 그리기
+  if(player.born){
+    if(state===STATE.GAMEOVER){
+      // 죽으면 옆으로 쓰러진(90도 회전) 어두운 공룡
+      gctx.save(); gctx.translate(player.x, groundY()-player.size*0.3); gctx.rotate(Math.PI*0.5);
+      drawPlayerDino(0,0, player.size, player.dir, 0, {color:'#9a5a3c',dark:'#6e3c22'});
+      gctx.restore();
+    } else {
+      const opts={};
+      // 상황에 따라 몸을 빛나게: 다치면 빨강(깜빡), 먹으면 파랑, 회피하면 초록
+      if(player.hurtFlash>0 && (Math.floor(player.hurtFlash/80)%2===0)) opts.flash='#ff2b2b';
+      else if(player.eatFlash>0) opts.flash='#7be0ff';
+      else if(player.avoidFlash>0) opts.flash='#b8ff8a';
+      drawPlayerDino(player.x, player.y, player.size, player.dir, player.walkPhase, opts);
+      // 점프 중이면 땅에 그림자(높이 올라갈수록 옅고 작게)
+      if(player.jumpZ>4){
+        gctx.save(); gctx.globalAlpha=clamp(0.4-player.jumpZ*0.002,0.08,0.4);
+        gctx.fillStyle='#000'; gctx.beginPath();
+        gctx.ellipse(player.x, groundY()-4, player.size*0.6, player.size*0.18, 0,0,6.28); gctx.fill(); gctx.restore();
+      }
+    }
+  }
+
+  // 아기 공룡 그리기(승리 단계) — 작고 노란 공룡 + 반짝이
+  if(state===STATE.WIN && baby){
+    const bob=Math.sin(baby.t*0.006)*6; // 위아래로 통통 튀기
+    drawPlayerDino(baby.x, groundY()-18+bob, 22, player.dir, baby.t*0.01, {color:'#ffd24d',dark:'#e0a020'});
+    gctx.font='24px sans-serif'; gctx.fillText('✨', baby.x-30, groundY()-50);
+    gctx.fillText('✨', baby.x+30, groundY()-60);
+  }
+
+  // 떠다니는 글자들 그리기(점점 위로 올라가며 흐려짐)
+  floaters.forEach(f=>{
+    gctx.save(); gctx.globalAlpha=clamp(1-f.t/1400,0,1); // 시간이 지날수록 투명
+    gctx.font='bold 20px "Trebuchet MS"'; gctx.fillStyle=f.col; gctx.textAlign='center';
+    gctx.strokeStyle='rgba(0,0,0,.6)'; gctx.lineWidth=4;
+    gctx.strokeText(f.txt, f.x, f.y - f.t*0.04); // 검은 테두리
+    gctx.fillText(f.txt, f.x, f.y - f.t*0.04); gctx.restore(); // 색 글자
+  });
+  gctx.textAlign='left';
+
+  // 화면 위 '성장 게이지'(8마리 중 몇 마리?)
+  if(state===STATE.HUNT || state===STATE.GROWN){
+    const bw=260,bh=22,bx=W/2-bw/2,by=24; // bw=폭, bh=높이, bx/by=위치(가운데 위)
+    gctx.fillStyle='rgba(0,0,0,.45)'; rrect(bx,by,bw,bh,11); // 빈 통
+    gctx.fillStyle='#ffd24d'; rrect(bx+3,by+3,(bw-6)*clamp(player.grown/GROW_TARGET,0,1),bh-6,8); // 채움(먹은 비율만큼)
+    gctx.fillStyle='#fff'; gctx.font='bold 14px sans-serif'; gctx.textAlign='center';
+    gctx.fillText('성장 '+player.grown+' / '+GROW_TARGET, W/2, by+16); gctx.textAlign='left';
+  }
+  // 화면 위 '체력바'(남은 체력 = 15 - 맞은 횟수). 색: 많으면 초록 → 적으면 빨강
+  if(player.born && state!==STATE.WIN && state!==STATE.EGG){
+    const hp = Math.max(0, MAX_HITS-player.hits); // 남은 체력
+    const bw=260,bh=16,bx=W/2-bw/2,by=52;
+    gctx.fillStyle='rgba(0,0,0,.45)'; rrect(bx,by,bw,bh,8);
+    const ratio=hp/MAX_HITS;
+    gctx.fillStyle = ratio>0.5?'#5ef07a': ratio>0.25?'#ffd24d':'#ff5e5e'; // 비율에 따라 색 선택
+    rrect(bx+3,by+3,(bw-6)*ratio,bh-6,6);
+    gctx.fillStyle='#fff'; gctx.font='bold 12px sans-serif'; gctx.textAlign='center';
+    gctx.fillText('❤️ 체력 '+hp+' / '+MAX_HITS, W/2, by+12); gctx.textAlign='left';
+  }
+
+  // 승리 큰 글자
+  if(state===STATE.WIN){
+    gctx.save(); gctx.textAlign='center';
+    gctx.font='bold 44px "Trebuchet MS"'; gctx.fillStyle='#ffe27a';
+    gctx.strokeStyle='#000'; gctx.lineWidth=6;
+    gctx.strokeText('🎉 아기 공룡 탄생! 🦖', W/2, H*0.2);
+    gctx.fillText('🎉 아기 공룡 탄생! 🦖', W/2, H*0.2);
+    gctx.font='20px sans-serif'; gctx.fillStyle='#fff';
+    gctx.fillText('[R] 키를 눌러 다시 시작', W/2, H*0.2+40);
+    gctx.restore(); gctx.textAlign='left';
+  }
+
+  // 게임오버 화면(붉은 막 + GAME OVER)
+  if(state===STATE.GAMEOVER){
+    gctx.save();
+    gctx.fillStyle='rgba(30,0,0,.55)'; gctx.fillRect(0,0,W,H); // 화면 전체 붉게
+    gctx.textAlign='center';
+    gctx.font='bold 52px "Trebuchet MS"'; gctx.fillStyle='#ff5e5e';
+    gctx.strokeStyle='#000'; gctx.lineWidth=7;
+    gctx.strokeText('💀 GAME OVER', W/2, H*0.42);
+    gctx.fillText('💀 GAME OVER', W/2, H*0.42);
+    gctx.font='22px sans-serif'; gctx.fillStyle='#fff';
+    gctx.fillText('강한 공룡에게 '+MAX_HITS+'번 당했습니다', W/2, H*0.42+44);
+    gctx.fillText('[R] 키를 눌러 다시 시작', W/2, H*0.42+78);
+    gctx.restore(); gctx.textAlign='left';
+  }
+}
+
+// tip = 화면 아래 안내 글자를 바꾸는 짧은 함수
+function tip(t){ tipEl.textContent=t; }
+
+// =========================================================================
+//  (10) 시작 / 키보드·마우스 입력 / 오류 처리
+// =========================================================================
+let camera=null; // 웹캠 도우미가 담길 상자
+startBtn.addEventListener('click', start); // 시작 버튼을 '클릭'하면 start 함수 실행
+
+// start = 시작 버튼을 눌렀을 때: 소리 켜고 → 웹캠 켜고 → 게임 시작
+// async/await = '시간이 걸리는 일(웹캠 켜기)을 기다렸다가 다음 줄 실행' 하라는 표시
+async function start(){
+  startBtn.disabled=true; startBtn.textContent='카메라 연결 중…';
+  try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} // 소리 공장 켜기
+  try{
+    camera = new Camera(video, {                       // 웹캠 도우미 만들기
+      onFrame: async()=>{ await pose.send({image:video}); }, // 한 장면마다 → 인공지능에게 보내기
+      width:640, height:480
+    });
+    await camera.start();                              // 웹캠 켜질 때까지 기다림
+    statusEl.textContent='✅ 인식 중 — 전신을 보여주세요';
+    overlay.classList.add('hidden');                   // 시작 설명 화면 숨기기
+    running=true;
+    initGame(); initBg();                              // 게임/배경 초기화
+    state=STATE.EGG;                                   // 알 단계로 시작!
+  }catch(err){ // 웹캠을 못 켰을 때(권한 거부 등)
+    console.error(err);
+    statusEl.textContent='❌ 카메라 오류: '+err.message;
+    startBtn.disabled=false; startBtn.textContent='▶ 다시 시도';
+    alert('카메라를 사용할 수 없습니다. 브라우저 카메라 권한을 허용해 주세요.\n'+err.message);
+  }
+}
+
+// restart = 게임을 처음(알 단계)부터 다시 시작
+function restart(){
+  initGame(); initBg(); state=STATE.EGG;
+  floaters=[]; tip('');
+}
+
+// 키보드 '누름'(keydown) 처리
+window.addEventListener('keydown',e=>{
+  if(e.key==='d'||e.key==='D'){ showSkeleton=!showSkeleton; } // D: 뼈대 보이기 켜고 끄기(! = 반대로)
+  if(e.key==='r'||e.key==='R'){ if(running) restart(); }      // R: 다시 시작
+  if(e.key===' '){ hatchClick=true; }                        // Space: 알 깨기
+  if(e.key==='ArrowUp' && !e.repeat){ keyUp=true; }          // ↑: 점프(꾹 눌러도 한 번만: !e.repeat)
+  if(e.key==='ArrowLeft') keyLeft=true;                      // ←: 왼쪽 이동
+  if(e.key==='ArrowRight') keyRight=true;                    // →: 오른쪽 이동
+  if(['ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault(); // 화살표/스페이스로 화면 안 스크롤되게
+});
+// 키보드 '뗌'(keyup) 처리 — 화살표를 떼면 이동 멈춤
+window.addEventListener('keyup',e=>{
+  if(e.key==='ArrowLeft') keyLeft=false;
+  if(e.key==='ArrowRight') keyRight=false;
+});
+// 알 단계에서 화면을 마우스로 클릭/탭하면 즉시 부화
+game.addEventListener('click', ()=>{ if(state===STATE.EGG) hatchClick=true; });
+
+// 예상 못 한 오류가 나면 → 왼쪽 위 상태 글자에 빨갛게 표시(조용히 멈추지 않게)
+window.addEventListener('error', (e)=>{
+  lastError = e.message;
+  statusEl.style.color = '#ff7b7b';
+  statusEl.textContent = '⚠ JS오류: '+e.message;
+  console.error('[WINDOW ERROR]', e.error||e.message);
+});
+
+// ---------- 프로그램의 '맨 처음 시작점' ----------
+initBg();                     // 배경(시조새 등) 준비
+requestAnimationFrame(loop);  // ★게임 루프 첫 발동! 이때부터 화면이 계속 그려지기 시작합니다.
+</script>
+</body>
+</html>
