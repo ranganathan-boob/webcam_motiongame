@@ -323,6 +323,7 @@ let state = STATE.TITLE;
 
 const GROW_TARGET = 8;
 let player, animals, floaters, crackLevel, grownTimer, mate, baby, hatchProgress;
+let eggTimer=0, hatchClick=false;
 let groundY;
 
 function initGame(){
@@ -335,6 +336,7 @@ function initGame(){
   floaters = [];
   crackLevel = 0;
   hatchProgress = 0;
+  eggTimer = 0; hatchClick = false;
   grownTimer = 0;
   mate = null; baby = null;
   spawnTimer = 0;
@@ -587,23 +589,39 @@ function drawEgg(x,y,crack){
 //  게임 루프
 // =========================================================================
 let lastTime = performance.now();
+let lastError = '';
 function loop(){
   const now=performance.now();
   const dt = Math.min(50, now-lastTime); lastTime=now;
-  gctx.clearRect(0,0,W,H);
-  drawBackground(dt);
+  try {
+    gctx.clearRect(0,0,W,H);
+    drawBackground(dt);
 
-  if(state===STATE.TITLE){
-    // 타이틀 중엔 배경만
-  } else {
-    update(dt);
-    render(dt);
+    if(state===STATE.TITLE){
+      // 타이틀 중엔 배경만
+    } else {
+      update(dt);
+      render(dt);
+    }
+    // 포즈 끊김 경고
+    if(running && now-lastPoseTime>1500 && state!==STATE.TITLE){
+      statusEl.textContent='⚠ 전신이 화면에 보이도록 물러서 주세요 ('+state+')';
+    } else if(running){
+      statusEl.textContent='✅ 진행 중 — 상태: '+state;
+    }
+  } catch(err){
+    // 한 프레임 오류로 게임 전체가 멈추지 않게, 그리고 보이게
+    lastError = err.message;
+    console.error('[GAME LOOP ERROR]', err);
+    gctx.save();
+    gctx.fillStyle='rgba(120,0,0,.85)'; gctx.fillRect(0,H-70,W,70);
+    gctx.fillStyle='#fff'; gctx.font='bold 16px monospace';
+    gctx.fillText('⚠ 오류: '+err.message, 16, H-40);
+    gctx.font='13px monospace';
+    gctx.fillText((err.stack||'').split('\n')[1]||'', 16, H-18);
+    gctx.restore();
   }
-  // 포즈 끊김 경고
-  if(running && now-lastPoseTime>1500){
-    statusEl.textContent='⚠ 전신이 화면에 보이도록 물러서 주세요';
-  }
-  requestAnimationFrame(loop);
+  requestAnimationFrame(loop);   // 무슨 일이 있어도 다음 프레임 요청
 }
 
 let running=false;
@@ -616,11 +634,15 @@ function update(dt){
 
   // -------- EGG --------
   if(state===STATE.EGG){
-    hatchProgress += MX.motionEnergy*8 + (keyLeft||keyRight?0.004:0);
+    eggTimer += dt;
+    // 움직임으로 깨기 + 시간이 지나면 자동 부화(가만히 있어도 약 5초면 깸)
+    const move = MX.motionEnergy*8 + (keyLeft||keyRight?0.006:0);
+    hatchProgress += move + dt*0.00012;   // 자동 진행(느리게)
+    if(hatchClick){ hatchProgress = 1; hatchClick=false; }
     crackLevel = clamp(hatchProgress,0,1);
-    tip('🥚 몸을 움직여 알을 깨고 태어나세요!  ('+Math.floor(crackLevel*100)+'%)');
+    tip('🥚 몸을 움직여(또는 화면 클릭/스페이스) 알을 깨고 태어나세요!  '+Math.floor(crackLevel*100)+'%');
     if(crackLevel>=1){
-      state=STATE.HUNT; player.born=true; SFX.hatch();
+      state=STATE.HUNT; player.born=true; player.y=groundY()-player.size*0.5; SFX.hatch();
       floaters.push({x:player.x,y:groundY()-80,txt:'태어났다! 🦖',t:0,col:'#ffe27a'});
     }
     return;
@@ -873,12 +895,23 @@ function restart(){
 window.addEventListener('keydown',e=>{
   if(e.key==='d'||e.key==='D'){ showSkeleton=!showSkeleton; }
   if(e.key==='r'||e.key==='R'){ if(running) restart(); }
+  if(e.key===' '){ hatchClick=true; }            // 스페이스로 알 깨기
   if(e.key==='ArrowLeft') keyLeft=true;
   if(e.key==='ArrowRight') keyRight=true;
 });
 window.addEventListener('keyup',e=>{
   if(e.key==='ArrowLeft') keyLeft=false;
   if(e.key==='ArrowRight') keyRight=false;
+});
+// 알 단계에서 화면을 클릭/탭하면 즉시 부화
+game.addEventListener('click', ()=>{ if(state===STATE.EGG) hatchClick=true; });
+
+// 어떤 오류든 화면에 보이게 (조용한 실패 방지)
+window.addEventListener('error', (e)=>{
+  lastError = e.message;
+  statusEl.style.color = '#ff7b7b';
+  statusEl.textContent = '⚠ JS오류: '+e.message;
+  console.error('[WINDOW ERROR]', e.error||e.message);
 });
 
 // 시작
